@@ -214,6 +214,32 @@ function info(about, ...content) {
   return h("span", { class: "info" }, button, pop);
 }
 
+// Asks before something is deleted, in a dialog of the page's own: the
+// title, what else goes or changes with it (text, or null), and Cancel or
+// Delete. Cancel has the focus, so Enter keeps it, as do Esc and a click
+// beside the dialog; only Delete runs onDelete. Data that changes while it
+// is open (Finance locks, another window saves) or another view closes it
+// unanswered, in render().
+let confirming = null;
+function confirmDelete(title, text, onDelete) {
+  const { store, view } = state;
+  const dialog = h("dialog", { class: "confirm", closedby: "any", "aria-labelledby": "confirm-title", "aria-describedby": text ? "confirm-text" : null,
+    onclose: () => {
+      dialog.remove();
+      if (confirming?.dialog === dialog) confirming = null;
+      if (dialog.returnValue === "delete" && state.store === store && state.view === view) onDelete();
+    } },
+    h("form", { method: "dialog" },
+      h("h2", { id: "confirm-title" }, title),
+      text ? h("p", { id: "confirm-text" }, text) : null,
+      h("div", { class: "form-actions" },
+        h("button", { value: "cancel", autofocus: true }, "Cancel"),
+        h("button", { value: "delete", class: "danger" }, "Delete"))));
+  confirming = { dialog, store, view };
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 // A form field: its label over the control, and an ⓘ when there is more to
 // say. The label is a <label> of its own, so the ⓘ is not part of it.
 let fieldCount = 0;
@@ -938,6 +964,7 @@ function viewLocked() {
 }
 
 function render() {
+  if (confirming && (confirming.store !== state.store || confirming.view !== state.view)) confirming.dialog.close();
   resizeObserver?.disconnect();
   if (state.store) useFormats(state.store.settings);
   document.body.classList.toggle("hide-amounts", state.hideAmounts);
@@ -1867,11 +1894,10 @@ function viewItems(kind) {
             } },
           item.active ? "Deactivate" : "Activate")
         : null,
-      h("button", { type: "button", class: "link danger", onclick: () => {
-        if (!confirm(`Delete ${item.name}?`)) return;
+      h("button", { type: "button", class: "link danger", onclick: () => confirmDelete(`Delete ${item.name}?`, null, () => {
         if (state.editing[kind] === item.id) reset();
         commit(F.deleteItem(store, kind, item.id), `Deleted ${item.name}.`);
-      } }, "Delete")));
+      }) }, "Delete")));
 
   // Each group's name and total in a column of their own, left of its
   // items, so that a group never looks like an item.
@@ -2026,10 +2052,9 @@ function viewPortfolio() {
     store.accounts.length
       ? h("div", { class: "form-actions" },
           h("button", { type: "submit", class: "primary" }, `Save ${monthLabel(month)}`),
-          monthRecords.size ? h("button", { type: "button", class: "danger", onclick: () => {
-            if (!confirm(`Delete all values for ${monthLabel(month)}?`)) return;
+          monthRecords.size ? h("button", { type: "button", class: "danger", onclick: () => confirmDelete(`Delete all values for ${monthLabel(month)}?`, null, () => {
             commit(F.deleteMonth(store, month), `Deleted ${monthLabel(month)}.`);
-          } }, "Delete month") : null)
+          }) }, "Delete month") : null)
       : null,
   );
 
@@ -3078,10 +3103,9 @@ function flatCard() {
     ends("income", "incomeStops", "Income that stops when you move in", saved?.incomeStops),
     h("div", { class: "form-actions" },
       h("button", { type: "submit", class: "primary" }, saved ? "Save" : "Save the flat"),
-      saved ? h("button", { type: "button", class: "link danger", onclick: () => {
-        if (!confirm("Delete the flat?")) return;
+      saved ? h("button", { type: "button", class: "link danger", onclick: () => confirmDelete("Delete the flat?", null, () => {
         commit(F.deleteFlat(store), "Deleted the flat.");
-      } }, "Delete") : null));
+      }) }, "Delete") : null));
   queueMicrotask(() => show(form));
   const about = info("buying a flat",
     "This compares your plan as it is, renting, with the same plan and the flat: the loan, the expenses that stop, and what you pay in.",
@@ -3318,11 +3342,10 @@ function payInsCard(store) {
         h("td", { class: "num" }, amountText(change.amount)),
         h("td", { class: "actions" },
           editButton(change.id),
-          h("button", { type: "button", class: "link danger", onclick: () => {
-            if (!confirm(`Delete the change from ${startText(change)}?`)) return;
+          h("button", { type: "button", class: "link danger", onclick: () => confirmDelete(`Delete the change from ${startText(change)}?`, null, () => {
             if (state.editingPayIn === change.id) state.editingPayIn = null;
             commit(F.deletePayInChange(store, change.id), `Deleted the change from ${startText(change)}.`);
-          } }, "Delete")));
+          }) }, "Delete")));
     }),
   ];
 
@@ -3420,11 +3443,10 @@ function eventsCard(store) {
       h("td", { class: "num" }, signedMoney(event.amount)),
       h("td", { class: "actions" },
         h("button", { type: "button", class: "link", onclick: () => { state.editingEvent = event.id; state.focus = "#event-name"; render(); } }, "Edit"),
-        h("button", { type: "button", class: "link danger", onclick: () => {
-          if (!confirm(`Delete ${event.name}?`)) return;
+        h("button", { type: "button", class: "link danger", onclick: () => confirmDelete(`Delete ${event.name}?`, null, () => {
           if (state.editingEvent === event.id) state.editingEvent = null;
           commit(F.deleteEvent(store, event.id), `Deleted ${event.name}.`);
-        } }, "Delete")));
+        }) }, "Delete")));
   });
   return card(["Planned one-offs", info("planned one-offs",
       "Money that comes in or goes out once: an inheritance, a house deposit, a car, a sabbatical (what you live on, and the pay-ins you skip).",
@@ -3504,10 +3526,12 @@ function accountList(store) {
     addControl: () => kindSelect({ name: "kind", value: "invested", "aria-label": "What it holds" }),
     save: (id, name, data) => F.saveAccount(store, id, name, data?.get("kind") ?? undefined),
     remove: ({ key, name, count }) => {
+      const values = !count ? null : count === 1 ? "Its value of 1 month goes with it." : `Its values of ${count} months go with it.`;
       // The Altersvorsorgedepot it holds starts from 0 without it.
-      const depot = store.income.some((item) => item.depot?.account === key) ? ` The ${F.DEPOT} under Income then starts from 0.` : "";
-      if (!confirm((count ? `Delete ${name} and its ${count} monthly values?` : `Delete ${name}?`) + depot)) return;
-      commit(F.deleteAccount(store, key), `Deleted ${name}.`);
+      const depot = store.income.some((item) => item.depot?.account === key) ? `The ${F.DEPOT} under Income then starts from 0.` : null;
+      confirmDelete(`Delete ${name}?`, [values, depot].filter(Boolean).join(" ") || null, () => {
+        commit(F.deleteAccount(store, key), `Deleted ${name}.`);
+      });
     },
   });
 }
@@ -3526,10 +3550,9 @@ function categoryList(store, kind) {
     placeholder: kind === "expenses" ? "New expense category" : "New income category",
     addLabel: "Add",
     save: (oldName, name) => F.saveCategory(store, kind, oldName, name),
-    remove: ({ name, count }) => {
-      if (!confirm(count ? `Delete ${name}? ${entries(count)} will have no category.` : `Delete ${name}?`)) return;
+    remove: ({ name, count }) => confirmDelete(`Delete ${name}?`, count ? `${entries(count)} will have no category.` : null, () => {
       commit(F.deleteCategory(store, kind, name), `Deleted ${name}.`);
-    },
+    }),
   });
 }
 
