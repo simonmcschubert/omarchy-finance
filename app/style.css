@@ -2136,6 +2136,39 @@ table.entry th {
   border-left-color: var(--red);
 }
 
+/* ---- asking before deleting (confirmDelete): Cancel, then Delete on the
+   right, in the color of what can't be undone */
+
+.confirm {
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.35);
+  color: var(--fg);
+}
+
+.confirm::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.confirm p {
+  margin: 8px 0 0;
+}
+
+.confirm .form-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+.confirm button.danger {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--bg);
+  font-weight: 600;
+}
+
 @media (max-width: 720px) {
   .top,
   main {
