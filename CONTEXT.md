@@ -199,7 +199,7 @@ then at the low growth. `forecast()`'s _needs_ give it for every month.
 **Pay-in scenarios** (`fiOutlook().payIns()`, “Pay in more or less” on
 What if): when you could stop working, as _Retire at FI_ counts it,
 paying in the same amount every month from now on: 0 to 3,000 in steps of
-500 (`PAY_IN_STEPS`) and the average pay-in, a row of its own unless it is
+250 (`PAY_IN_STEPS`) and the average pay-in, a row of its own unless it is
 one of them. The _plan_ row is the pay-in plan, and every other row says
 how much sooner or later it is than that. When the plan pays in the same
 every month (the average, or an amount of your own), it is the row of

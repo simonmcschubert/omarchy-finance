@@ -555,7 +555,7 @@ under a year, else in years to a tenth; sooner
 or later is the difference of the tenths shown, so the rows add up. The
 line under the bars counts years from now, with your age then under it,
 and ends at the retirement age; hovering a bar shows its month and your
-age. The amounts are 0 to 3.000 in steps of 500, and the average pay-in
+age. The amounts are 0 to 3.000 in steps of 250, and the average pay-in
 of the last 12 months among them (it takes the place of the one it
 equals), each paid in every month from now on (rising with inflation when
 pay-ins do). **Plan** is what you pay in as set in Settings, with its
