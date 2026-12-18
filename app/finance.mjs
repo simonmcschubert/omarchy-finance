@@ -2095,7 +2095,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null } 
     // The pay-in scenarios: when you could stop working when paying in the
     // same amount every month from `start` on, instead of the pay-in plan,
     // at the expected return, to compare with the plan. The amounts are 0
-    // to 3,000 whole units of the currency in steps of 500 (PAY_IN_STEPS),
+    // to 3,000 whole units of the currency in steps of 250 (PAY_IN_STEPS),
     // the average pay-in (whole cents; a withdrawal counts as 0), and what
     // the plan pays in when that is the same every month, each a row of its
     // own unless it is one of the others. null without a year of birth,
@@ -2132,8 +2132,8 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null } 
 }
 
 // The amounts a month the pay-in scenarios compare, in cents: 0 to 3,000
-// whole units of the currency in steps of 500.
-export const PAY_IN_STEPS = [0, 500, 1000, 1500, 2000, 2500, 3000].map((units) => units * 100);
+// whole units of the currency in steps of 250.
+export const PAY_IN_STEPS = Array.from({ length: 13 }, (_, i) => i * 250 * 100);
 
 // ---------------------------------------------------------------- what if
 // The What if page: each what-if changes one thing, works out the plan with

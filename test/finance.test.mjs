@@ -2542,23 +2542,23 @@ test("forecast: with nothing paid in, inflation moves no milestone", () => {
   assert.ok(nominal.plans.fi.fiMonth !== null && nominal.plans.coast.coastMonth !== null);
 });
 
+const payInSteps = [3000, 2750, 2500, 2250, 2000, 1750, 1500, 1250, 1000, 750, 500, 250, 0].map((units) => units * EUR);
+
 test("fiOutlook payIns: when you could stop with more or less paid in, against the plan", () => {
   const parts = { value: 50000 * EUR, payIn: 1000 * EUR, goal: 600000 * EUR, rate: 5, settings: { birthYear: 1990 } };
   const o = outlook(parts);
   const result = o.payIns();
   assert.equal(result.average, 1000 * EUR);
   assert.equal(result.months, 12);
-  // 0 to 3,000 in steps of 500; an average that is one of them is that row.
+  // 0 to 3,000 in steps of 250; an average that is one of them is that row.
   // The plan pays in the average every month: that row is the plan's too,
   // and it stops when the Stop working plan does.
   const flags = (r) => [r.amount, r.average, r.plan];
-  assert.deepEqual(result.rows.map(flags), [
-    [3000 * EUR, false, false], [2500 * EUR, false, false], [2000 * EUR, false, false], [1500 * EUR, false, false],
-    [1000 * EUR, true, true], [500 * EUR, false, false], [0, false, false],
-  ]);
+  assert.deepEqual(result.rows.map(flags), payInSteps.map((amount) => [amount, amount === parts.payIn, amount === parts.payIn]));
   assert.equal(result.plan, null);
   const fi = o.plans("nominal").plans.find((p) => p.key === "fi");
-  assert.equal(result.rows[4].retires, fi.retires);
+  const planIndex = result.rows.findIndex((r) => r.plan);
+  assert.equal(result.rows[planIndex].retires, fi.retires);
   // Each row stops the month after FI of paying in its amount from Settings.
   for (const row of result.rows) {
     const own = outlook({ ...parts, settings: { ...parts.settings, futurePayIn: row.amount } }).milestones().fi.month;
@@ -2566,18 +2566,18 @@ test("fiOutlook payIns: when you could stop with more or less paid in, against t
   }
   // More is sooner; nothing doesn't get there before 67.
   const stops = result.rows.map((r) => r.retires);
-  const c = stops[4];
-  assert.ok(stops.slice(0, 5).every((month, i) => i === 0 || stops[i - 1] < month), "sooner with more");
+  const c = stops[planIndex];
+  assert.ok(stops.slice(0, planIndex + 1).every((month, i) => i === 0 || stops[i - 1] < month), "sooner with more");
   assert.equal(stops.at(-1), null);
 
   // Any other average is a row of its own among them.
   const odd = outlook({ ...parts, payIn: 1234 * EUR }).payIns();
   assert.equal(odd.average, 1234 * EUR);
-  assert.deepEqual(odd.rows.map((r) => [r.amount, r.average]), [
-    [3000 * EUR, false], [2500 * EUR, false], [2000 * EUR, false], [1500 * EUR, false], [1234 * EUR, true], [1000 * EUR, false], [500 * EUR, false], [0, false],
-  ]);
+  const withExtra = (extra) => [...payInSteps, extra].sort((a, b) => b - a);
+  assert.deepEqual(odd.rows.map((r) => [r.amount, r.average]), withExtra(1234 * EUR).map((amount) => [amount, amount === 1234 * EUR]));
   assert.deepEqual(odd.rows.filter((r) => r.plan).map((r) => r.amount), [1234 * EUR], "the plan pays in the average");
-  assert.ok(odd.rows[3].retires < odd.rows[4].retires && odd.rows[4].retires < odd.rows[5].retires, "between 1,500 and 1,000");
+  const i = odd.rows.findIndex((r) => r.average);
+  assert.ok(odd.rows[i - 1].retires < odd.rows[i].retires && odd.rows[i].retires < odd.rows[i + 1].retires, "between 1,250 and 1,000");
 
   // A planned change is a row of its own, as the Stop working plan counts
   // it, and no other row is the plan's; the rows stay the same amount
@@ -2595,16 +2595,13 @@ test("fiOutlook payIns: when you could stop with more or less paid in, against t
   const custom = own(1200 * EUR);
   const twelve = custom.payIns();
   assert.equal(twelve.plan, null);
-  assert.deepEqual(twelve.rows.map(flags), [
-    [3000 * EUR, false, false], [2500 * EUR, false, false], [2000 * EUR, false, false], [1500 * EUR, false, false],
-    [1200 * EUR, false, true], [1000 * EUR, true, false], [500 * EUR, false, false], [0, false, false],
-  ]);
-  assert.equal(twelve.rows[4].retires, custom.plans("nominal").plans.find((p) => p.key === "fi").retires, "the plan's row stops when Stop working does");
+  assert.deepEqual(twelve.rows.map(flags), withExtra(1200 * EUR).map((amount) => [amount, amount === parts.payIn, amount === 1200 * EUR]));
+  assert.equal(twelve.rows.find((r) => r.plan).retires, custom.plans("nominal").plans.find((p) => p.key === "fi").retires, "the plan's row stops when Stop working does");
   assert.deepEqual(own(1000 * EUR).payIns().rows.filter((r) => r.plan).map(flags), [[1000 * EUR, true, true]]);
-  const step = own(2000 * EUR).payIns();
+  const step = own(2250 * EUR).payIns();
   assert.equal(step.plan, null);
-  assert.deepEqual(step.rows.filter((r) => r.plan).map(flags), [[2000 * EUR, false, true]]);
-  assert.equal(step.rows.length, 7);
+  assert.deepEqual(step.rows.filter((r) => r.plan).map(flags), [[2250 * EUR, false, true]]);
+  assert.equal(step.rows.length, payInSteps.length);
   // So is a change to the same amount, or one from retirement on: nothing
   // changes before it.
   const same = [{ id: "a", from: { month: "2030-01" }, amount: null }, { id: "r", from: { age: 67 }, amount: 3000 * EUR }];
@@ -2624,10 +2621,7 @@ test("fiOutlook payIns: nothing paid in, and nothing to compare", () => {
   // A withdrawal is an average of 0: the 0 row, which the plan pays in too.
   const none = outlook({ value: 50000 * EUR, payIn: -200 * EUR, goal: 600000 * EUR, rate: 5, settings: { birthYear: 1990 } }).payIns();
   assert.equal(none.average, 0);
-  assert.deepEqual(none.rows.map((r) => [r.amount, r.average, r.plan]), [
-    [3000 * EUR, false, false], [2500 * EUR, false, false], [2000 * EUR, false, false], [1500 * EUR, false, false],
-    [1000 * EUR, false, false], [500 * EUR, false, false], [0, true, true],
-  ]);
+  assert.deepEqual(none.rows.map((r) => [r.amount, r.average, r.plan]), payInSteps.map((amount) => [amount, amount === 0, amount === 0]));
   assert.equal(none.plan, null);
   // Without a year of birth, once retired, and at FI already.
   assert.equal(outlook({ value: 50000 * EUR, payIn: 1000 * EUR, goal: 600000 * EUR, rate: 5 }).payIns(), null);
