@@ -106,14 +106,14 @@ Finance window's browser profile. The data file stays.
 - **Portfolio**: each account's value at the end of each month, and what
   was paid in, under a short summary, with the history. See
   [Portfolio, net worth and returns](#portfolio-net-worth-and-returns).
-- **Expenses** and **Income**: regular payments, from now or a month to
-  come, until they end, under a short summary of the totals. See
+- **Expenses** covers regular payments, planned purchases and trips.
+  **Income** covers regular income after tax. See
   [Expenses and income](#expenses-and-income). Portfolio, Expenses and
   Income are for entering; the Dashboard and the Forecast show what it
   comes to, and What if what a change would.
 - **Settings**, in three tabs. **Data**, what the numbers go on:
-  - Safe withdrawal rate (default 4 %) and a buffer on expenses for irregular
-    costs (default 10 %).
+  - Safe withdrawal rate (default 4 %) and a buffer on regular expenses
+    (default 10 %). Purchases and trips carry their own estimates.
   - Expected return (default 8 %): the portfolio's yearly return before
     inflation, for Time to FI, the Path to FI chart and the forecast.
   - Inflation (default 3 %): how much prices rise a year. Time to FI, the
@@ -149,8 +149,8 @@ Finance window's browser profile. The data file stays.
   - After Coast FI, per month (default 0): what the Forecast's Stop
     investing still pays in once Coast FI is reached. It stays the same amount of
     money, also with rising pay-ins.
-  - Emergency fund (default 6): how many months of expenses to keep in
-    emergency-fund accounts; 0 sets no target.
+  - Emergency fund (default 6): how many months of essential costs to keep
+    in emergency-fund accounts. Set 0 for no target.
   - Planned one-offs use a full date. See [Forecast](#forecast).
   - Categories, one list for expenses and one for income. A new data file
     starts with a few common ones. Renaming a category renames it on every
@@ -215,7 +215,39 @@ turns the lock off until `setup` runs again.
 
 ### Expenses and income
 
-Each expense and income has a name, a category, an amount, and how often it
+**Expenses** shows three monthly estimates before the safety buffer.
+They come from your entries. Finance never infers spending from changes
+in your accounts.
+
+- **Basic living costs** include regular expenses and purchases marked
+  Essential.
+- **Estimated living costs** include all regular expenses that count this
+  month, planned purchases and one twelfth of the annual trip allowance.
+- **If retired today** uses the payments, replacement intervals and trip
+  allowance that would apply if you stopped working now, before income.
+
+If you already have flat estimates for purchases or trips, **Deactivate**
+them yourself when you replace them. Finance leaves all existing expenses
+as they are. Active estimates still count.
+
+On the **Purchases** tab, enter a price and how often you expect to
+replace the item. A 720 € phone every three years adds 20 € a month.
+In retirement, keep the same interval, change it or stop replacing it.
+An essential phone counts towards basic living costs and Lean FI.
+There is no purchase history.
+
+![Purchases and their monthly cost now and in retirement](docs/purchases.png)
+
+On the **Trips** tab, set a fixed annual allowance. You can set a different
+amount in retirement, including zero. The allowance alone counts towards
+living costs and FI. Keep individual trips by year if you like, with one
+total or separate costs for transport, accommodation, local travel, meals
+and other items. Each year shows spent and planned amounts separately.
+
+![Trips by year and an itemized trip below the annual allowance](docs/trips.png)
+
+The **Expenses** tab keeps the regular payments. Each expense and income
+has a name, a category, an amount, and how often it
 is paid, in months (1 monthly, 3 quarterly, 12 yearly, 24 every two years,
 or any other number up to 120). Enter income after tax. Only current
 amounts: when the rent goes up, edit it and the numbers change.
@@ -231,8 +263,8 @@ amounts: when the rent goes up, edit it and the numbers change.
   ends at retirement, as it was never counted after it; change that for
   income that goes on, such as rent from a flat.
 - **Essential** marks an expense you would pay even on the leanest budget
-  (rent, food, insurance): those count for Lean FI as well. New expenses
-  are not essential.
+  (rent, food, insurance). This flag is independent of the category.
+  New expenses start with it unchecked.
 - **Deactivate** sets an expense inactive: it stays in the list, under
   Inactive, but counts nowhere (not in the totals, the FI number or the
   charts) until **Activate** counts it again.
@@ -348,21 +380,21 @@ show their own start month.
 ![Returns with total profit, total return, annual return and the two accounts](docs/returns.png)
 
 **Emergency fund**, at the foot of Net worth on the dashboard: the latest
-values of the emergency-fund accounts ÷ this month's expenses with buffer,
-how much of the months set in Settings that is, and how much is missing.
-It shows once there is an emergency-fund account and an expense that
-counts this month.
+values of the emergency-fund accounts divided by basic living costs plus
+the buffer on regular essentials. Essential purchases count at their
+monthly cost. Trips are excluded. Mark at least one current expense or
+purchase as Essential to see how many months you have covered.
 
 ### Dashboard numbers
 
 | Number | How it is calculated |
 | --- | --- |
 | Monthly income | Sum of the income that counts this month, each divided by its months (a yearly bonus counts one twelfth) |
-| Monthly expenses | Sum of the active expenses that count this month the same way, plus the buffer |
+| Estimated living costs | This month’s regular expenses, purchases and trip allowance before buffer. The detail shows basic costs and the estimate if retired today |
 | Investment rate | What you pay in now ÷ monthly income: the average monthly pay-in over the last 12 months (one-offs left out), your own amount from Settings, or a planned change that has started |
 | Portfolio | Sum of the invested accounts in the latest month, and its change since the month before |
 | Gains, last 12 months | Change in portfolio value over the last 12 months minus what went in, and how much that was: the pay-ins and one-offs, and what an account held in its first month. The returns are in their own card |
-| Expenses covered | Portfolio ÷ monthly expenses: how long it would pay for them |
+| Expenses covered | Portfolio divided by estimated living costs plus the buffer on regular expenses |
 
 With less than 12 months of history, the average uses the months there
 are, and so do the gains, from the first month on.
@@ -379,8 +411,8 @@ values), and the month with your age then.
 
 | Milestone | Needs |
 | --- | --- |
-| FI | The FI number: what the portfolio would need when retiring now. What it pays a month: the expenses that count then, plus the buffer, less the income that does. Once nothing starts or ends any more, that amount × 12 ÷ withdrawal rate (× 25 at 4 %); until then, what it pays on top of that, month by month, such as bridging the years until a pension starts. Never more than the highest monthly amount × 12 ÷ withdrawal rate. Without starts and ends: monthly expenses × 12 ÷ withdrawal rate |
-| Lean FI | The same for the essential expenses only, with the buffer: the FI number for a lean budget. Shown once an active expense is essential |
+| FI | The FI number: what the portfolio would need when retiring now. It covers regular expenses with their buffer, replacements and the trip allowance for retirement, less the income that counts then. Once nothing starts or ends any more, that amount × 12 ÷ withdrawal rate (× 25 at 4 %); until then, what it pays on top of that, month by month, such as bridging the years until a pension starts. Never more than the highest monthly amount × 12 ÷ withdrawal rate. With constant payments, monthly need × 12 ÷ withdrawal rate |
+| Lean FI | The same for essential expenses and purchases only. The buffer applies only to regular essentials. Trips are excluded |
 | Coast FI | What the portfolio needs now to grow to the FI number by the retirement age without another pay-in, at the expected return, plus what planned one-offs take out before then: as Stop investing on the Forecast page counts it. Planned pay-ins and one-offs that pay in don't lower it; they only make the portfolio get there sooner. Shown with a year of birth, until retirement |
 
 How much it has is the portfolio ÷ what it needs. When, for FI and Lean
@@ -428,10 +460,11 @@ latest value of every account, debts taken off, with each kind on a bar,
 and its change since the month before (left out in a month an account is
 entered for the first time). The emergency fund is at its foot.
 
-**Where the income goes** splits the monthly income into expenses (with
-the buffer), what you pay in now (the 12-month average or your own amount),
+**Where the income goes** splits monthly income into estimated living
+costs before buffer, what you pay in now (the 12-month average or your own amount),
 and what is left over, or says how much more than the income those two take.
-**Expenses by category** shows the expenses without the buffer.
+**Estimated living costs** breaks down regular expenses by category and
+shows separate amounts for planned purchases and the trip allowance.
 
 ### Forecast
 
@@ -583,9 +616,9 @@ own, it is the row of that amount ("Plan 1.400 average"); when it
 changes, a row of its own. A hatched bar doesn't reach FI before the
 retirement age. The card isn't there once FI is reached, or once retired.
 
-**Spend more or less** is the same for spending: every expense, and the
-buffer with it, 30 % less to 30 % more in steps of 10, from now on and for
-good. Your income stays the same, so what you spend less you pay in while
+**Spend more or less** changes regular expenses with their buffer,
+replacement prices and trip allowances by 30 % less to 30 % more in
+steps of 10, from now on and for good. Your income stays the same, so what you spend less you pay in while
 you work, on top of what you pay in as planned; what you spend more comes
 out of it, never below 0. That rises with inflation, like the expenses.
 Spending less counts twice: you pay in more, and the FI number falls with

@@ -4,7 +4,7 @@
 // Money is stored as whole cents (integers): hundredths of the currency set
 // in settings. Months are "YYYY-MM" strings.
 
-export const VERSION = 21;
+export const VERSION = 22;
 
 export const KINDS = Object.freeze(["expenses", "income"]);
 
@@ -71,6 +71,12 @@ export const STARTER_CATEGORIES = Object.freeze({
   income: Object.freeze([DEPOT, "Side income", STATE_PENSION, "Work"]),
 });
 
+// Replacement plans and the fixed annual allowance fund the estimates.
+// The trip list is for reference only.
+function emptyPlans() {
+  return { purchases: [], tripAllowance: { annual: 0, retirementAnnual: null }, trips: [] };
+}
+
 export function emptyStore() {
   return {
     version: VERSION,
@@ -84,12 +90,13 @@ export function emptyStore() {
     payInSchedules: [],
     payInChanges: [],
     flat: null,
+    ...emptyPlans(),
   };
 }
 
 // ---------------------------------------------------------------- file format
 
-const STORE_KEYS = ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInSchedules", "payInChanges", "flat"];
+const STORE_KEYS = ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInSchedules", "payInChanges", "flat", ...Object.keys(emptyPlans())];
 const SETTINGS_KEYS = ["withdrawalRate", "bufferPercent", "currency", "numberFormat", "expectedReturn", "inflation", "birthYear", "retirementAge", "lifeExpectancy", "emergencyMonths", "futurePayIn", "payInsRiseWithInflation", "coastPayIn"];
 // The settings of versions up to 19, which had no life expectancy.
 const SETTINGS_KEYS_V19 = SETTINGS_KEYS.filter((key) => key !== "lifeExpectancy");
@@ -131,7 +138,47 @@ function checkKeys(value, allowed, where) {
   }
 }
 
-function isCents(value, { min = -MAX_CENTS } = {}) {
+const PURCHASE_KEYS = ["id", "name", "amount", "everyMonths", "retirementMonths", "essential"];
+const TRIP_KEYS = ["id", "name", "month", "planned", "transport", "amount", "costs"];
+export const TRANSPORT = ["Flight", "Train", "Car", "Ferry", "Other"];
+export const TRIP_COSTS = { transport: "Flights / rail", stay: "Hotel / resort", local: "Local travel", food: "Eating out", other: "Other" };
+
+export function tripTotal(trip) {
+  return trip.amount ?? sum(Object.values(trip.costs));
+}
+
+function checkPlans(store) {
+  checkKeys(store.tripAllowance, ["annual", "retirementAnnual"], "tripAllowance");
+  const { annual, retirementAnnual } = store.tripAllowance;
+  const valid = (amount) => isCents(amount, { min: 0 });
+  if (!valid(annual) || (retirementAnnual !== null && !valid(retirementAnnual))) throw new Error("Enter a non-negative annual trip allowance");
+  for (const [kind, keys] of [["purchases", PURCHASE_KEYS], ["trips", TRIP_KEYS]]) {
+    const ids = new Set();
+    if (!Array.isArray(store[kind])) throw new Error(`${kind} is not a list`);
+    store[kind].forEach((item, i) => {
+      const where = `${kind}[${i}]`;
+      checkKeys(item, keys, where);
+      if (!isText(item.id) || !item.id || ids.has(item.id)) throw new Error(`${where} has a missing or repeated id`);
+      ids.add(item.id);
+      if (!isText(item.name) || !item.name) throw new Error(`${where} has no name`);
+      if (kind === "purchases") {
+        if (!isCents(item.amount, { min: 1 })) throw new Error(`${where} needs a positive price`);
+        if (!isWholeIn(item.everyMonths, { min: 1, max: 120 }) ||
+            (item.retirementMonths !== null && !isWholeIn(item.retirementMonths, { min: 0, max: 120 }))) throw new Error(`${where} has an invalid replacement interval`);
+        if (typeof item.essential !== "boolean") throw new Error(`${where}.essential must be true or false`);
+      } else {
+        if (!isMonth(item.month) || typeof item.planned !== "boolean" || !TRANSPORT.includes(item.transport)) throw new Error(`${where} has an invalid month, status or transport`);
+        if (item.amount === null) {
+          checkKeys(item.costs, Object.keys(TRIP_COSTS), `${where}.costs`);
+          if (!Object.values(item.costs).every(valid)) throw new Error(`${where} has invalid costs`);
+        } else if (item.costs !== null) throw new Error(`${where} has both a total and separate costs`);
+        if (!valid(tripTotal(item))) throw new Error(`${where} has an invalid total`);
+      }
+    });
+  }
+}
+
+export function isCents(value, { min = -MAX_CENTS } = {}) {
   return Number.isSafeInteger(value) && value >= min && value < MAX_CENTS;
 }
 
@@ -428,6 +475,12 @@ export function parseStore(value) {
       if (Array.isArray(value.events)) value.events.forEach((e, i) => checkKeys(e, EVENT_KEYS, `events[${i}]`));
       value = { ...value, version: 21, payInSchedules: [] };
     }
+    if (isObject(value) && value.version === 21) {
+      for (const key of Object.keys(emptyPlans())) {
+        if (key in value) throw new Error(`The file has unknown field "${key}"`);
+      }
+      value = { ...value, version: 22, ...emptyPlans() };
+    }
     checkKeys(value, STORE_KEYS, "The file");
     if (Number.isInteger(value.version) && value.version > VERSION) {
       throw new Error(`it was saved by a newer version of Finance (file version ${value.version}); reload the page or update Finance`);
@@ -470,6 +523,7 @@ export function parseStore(value) {
     if (typeof payInsRiseWithInflation !== "boolean") throw new Error("settings.payInsRiseWithInflation must be true or false");
     if (!isCents(coastPayIn, { min: 0 })) throw new Error("settings.coastPayIn must be a number of cents, not negative");
 
+    checkPlans(value);
     checkKeys(value.categories, KINDS, "categories");
     for (const kind of KINDS) {
       const list = value.categories[kind];
@@ -862,6 +916,28 @@ const countsIn = (item, index, birthYear, retirement) => statusIn(item, index, b
 // The buffer on `amount` of expenses.
 const bufferOn = (amount, settings) => (amount * settings.bufferPercent) / 100;
 
+export function hasExpenses(store) {
+  return store.expenses.some((item) => item.active !== false) || store.purchases.length > 0 ||
+    store.tripAllowance.annual > 0 || store.tripAllowance.retirementAnnual > 0;
+}
+
+// A null retirement interval keeps the current one. Zero stops replacing it.
+export function replacementCost(item, retired) {
+  const months = retired ? item.retirementMonths ?? item.everyMonths : item.everyMonths;
+  return months === 0 ? 0 : item.amount / months;
+}
+
+function monthlyCosts(store, items, retired, essential) {
+  const included = (item) => !essential || item.essential;
+  const regular = sum(items.filter(included).map(monthlyAmount));
+  const purchases = sum(store.purchases.filter(included).map((item) => replacementCost(item, retired)));
+  const { annual, retirementAnnual } = store.tripAllowance;
+  const trips = essential ? 0 : (retired ? retirementAnnual ?? annual : annual) / 12;
+  const monthly = regular + purchases + trips;
+  const buffer = bufferOn(regular, store.settings);
+  return { regular, purchases, trips, monthly, buffer, total: monthly + buffer };
+}
+
 // The budget of the month of `index` when retirement starts in the month of
 // `retirement` (by default when the settings say). Amounts are a month, in
 // today's money, and may carry fractions of a cent. An Altersvorsorgedepot
@@ -886,16 +962,14 @@ export function budget(store, index, retirement = retirementIndex(store.settings
   };
   const expenses = sorted(store.expenses);
   const income = sorted(incomeIn(store, retirement));
-  const monthly = sum(expenses.now.map(monthlyAmount));
-  const essential = sum(expenses.now.filter((item) => item.essential).map(monthlyAmount));
-  const total = monthly + bufferOn(monthly, settings);
-  const essentialTotal = essential + bufferOn(essential, settings);
+  const costs = monthlyCosts(store, expenses.now, index >= retirement, false);
+  const essential = monthlyCosts(store, expenses.now, index >= retirement, true);
   const incomeMonthly = sum(income.now.map(monthlyAmount));
   return {
-    expenses: { ...expenses, monthly, buffer: bufferOn(monthly, settings), total, essential: { monthly: essential, total: essentialTotal } },
+    expenses: { ...expenses, ...costs, essential: { monthly: essential.monthly, total: essential.total } },
     income: { ...income, monthly: incomeMonthly },
-    need: Math.max(0, total - incomeMonthly),
-    essentialNeed: Math.max(0, essentialTotal - incomeMonthly),
+    need: Math.max(0, costs.total - incomeMonthly),
+    essentialNeed: Math.max(0, essential.total - incomeMonthly),
   };
 }
 
@@ -906,9 +980,9 @@ export function budget(store, index, retirement = retirementIndex(store.settings
 export function needIn(store, index, retirement, { essential = false, growth } = {}) {
   const { birthYear } = store.settings;
   const counts = (item) => countsIn(item, index, birthYear, retirement);
-  const expenses = sum(store.expenses.filter((item) => counts(item) && (!essential || item.essential)).map(monthlyAmount));
+  const expenses = monthlyCosts(store, store.expenses.filter(counts), index >= retirement, essential);
   const income = sum(incomeIn(store, retirement, growth).filter(counts).map(monthlyAmount));
-  return Math.max(0, expenses + bufferOn(expenses, store.settings) - income);
+  return Math.max(0, expenses.total - income);
 }
 
 // The items that count. An inactive expense stays in the list but counts
@@ -1591,6 +1665,7 @@ export function metrics(store, now = currentMonth()) {
     budget: working,
     income,
     baseExpenses: working.expenses.monthly,
+    retirementExpenses: retired.expenses.monthly,
     buffer: working.expenses.buffer,
     expenses,
     multiple,
@@ -1603,10 +1678,10 @@ export function metrics(store, now = currentMonth()) {
     // Net worth in the latest month with any value, and the month before.
     netWorth: worth.slice(-2),
     // The emergency fund: the emergency-fund accounts' latest values, in
-    // months of this month's expenses, and how much is missing to the
+    // months of essential costs with buffer, and how much is missing to the
     // target. null without an emergency-fund account. Cash is left out.
     emergency: store.accounts.some((a) => a.kind === "emergency")
-      ? emergencyFund(worth.at(-1)?.kinds.emergency ?? 0, expenses, store.settings.emergencyMonths)
+      ? emergencyFund(worth.at(-1)?.kinds.emergency ?? 0, working.expenses.essential.total, store.settings.emergencyMonths)
       : null,
     latestMonth: last ? last.month : null,
     portfolio: last ? last.value : null,
@@ -1620,14 +1695,14 @@ export function metrics(store, now = currentMonth()) {
   };
 }
 
-// Where the monthly income goes: expenses with the buffer, the future
+// Where the monthly income goes: estimated living costs before buffer, the future
 // pay-in (withdrawals count as nothing invested), and what is left over. over: how much more than the income those two take. null without
 // income.
 export function incomeSplit(m) {
   if (!(m.income > 0)) return null;
   const invested = Math.max(0, m.payIn?.amount ?? 0);
-  const rest = m.income - m.expenses - invested;
-  return { expenses: m.expenses, invested, leftOver: Math.max(0, rest), over: Math.max(0, -rest) };
+  const rest = m.income - m.baseExpenses - invested;
+  return { expenses: m.baseExpenses, invested, leftOver: Math.max(0, rest), over: Math.max(0, -rest) };
 }
 
 // Groups expenses or income by category, largest monthly total first.
@@ -2108,7 +2183,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
         months: known && month !== null ? monthIndex(month) - first : null,
         fiAtRetirement: main.fiAtRetirement,
       });
-      const essential = store.expenses.some((item) => item.active !== false && item.essential);
+      const essential = store.expenses.some((item) => item.active !== false && item.essential) || store.purchases.some((item) => item.essential && item.retirementMonths !== 0);
       return {
         coast: main.coastNumber === null || !(fiNumber > 0) ? null : coast(main.coastNumber),
         lean: essential ? milestone(goal(true)(first + 1), run({ essential: true })) : null,
@@ -2398,9 +2473,14 @@ export function spendingWhatIf(store, now = currentMonth()) {
   const row = (percent) => {
     if (percent === 0) return { percent, monthly: 0, retires: plan.retires };
     const share = percent / 100;
-    const expenses = store.expenses.map((item) => ({ ...item, amount: item.amount * (1 + share) }));
+    const scale = (item) => ({ ...item, amount: item.amount * (1 + share) });
+    const { annual, retirementAnnual } = store.tripAllowance;
+    const adjusted = {
+      ...store, expenses: store.expenses.map(scale), purchases: store.purchases.map(scale),
+      tripAllowance: { annual: annual * (1 + share), retirementAnnual: retirementAnnual === null ? null : retirementAnnual * (1 + share) },
+    };
     const payIn = (index, amount) => Math.max(0, amount - inflated(total(index) * share, inflation, index - first));
-    return { percent, monthly: monthly * share, retires: fiOutlook({ ...store, expenses }, now, { payIn }).stopsWorking().retires };
+    return { percent, monthly: monthly * share, retires: fiOutlook(adjusted, now, { payIn }).stopsWorking().retires };
   };
   return { monthly, rows: SPENDING_STEPS.map(row) };
 }

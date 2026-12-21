@@ -68,7 +68,7 @@ const SETTINGS_V11 = (({ emergencyMonths, ...rest }) => rest)(SETTINGS_V12);
 // versions 10 to 13 had it, also without planned pay-in changes.
 // An empty store as version 19 had it: without the life expectancy and
 // the Altersvorsorgedepot category.
-const withoutSchedules = ({ payInSchedules, ...rest }) => rest;
+const withoutSchedules = ({ payInSchedules, purchases, trips, tripAllowance, ...rest }) => rest;
 const EMPTY_V19 = {
   ...withoutSchedules(F.emptyStore()),
   version: 19,
@@ -83,6 +83,7 @@ const EMPTY_V13 = (({ payInChanges, ...rest }) => rest)(EMPTY_V16);
 const withV20 = (s) => ({
   ...s,
   payInSchedules: [],
+  purchases: [], tripAllowance: { annual: 0, retirementAnnual: null }, trips: [],
   settings: { lifeExpectancy: 120, ...s.settings },
   categories: { ...s.categories, income: [...s.categories.income, F.DEPOT].sort((a, b) => a.localeCompare(b)) },
   income: s.income.map((item) => ({ ...item, depot: null })),
@@ -90,7 +91,7 @@ const withV20 = (s) => ({
 
 // An upgraded store without what versions after 7 added, to compare with
 // the file it came from.
-function withoutLater({ events, payInChanges, payInSchedules, flat, ...s }) {
+function withoutLater({ events, payInChanges, payInSchedules, purchases, trips, tripAllowance, flat, ...s }) {
   const plain = ({ from, until, ...item }) => item;
   return {
     ...s,
@@ -345,7 +346,7 @@ test("with less than 12 months of history the average uses the months there are"
   assert.deepEqual(F.metrics(s).payIn, { amount: 300, months: 3, change: null });
 });
 
-test("incomeSplit: expenses with the buffer, the average pay-in, and the rest", () => {
+test("incomeSplit: estimated expenses before buffer, the average pay-in, and the rest", () => {
   const s = store({
     settings: { ...F.DEFAULT_SETTINGS, bufferPercent: 10 },
     income: [{ id: "i", name: "Salary", category: "", amount: 3000 * EUR, everyMonths: 1 }],
@@ -356,16 +357,16 @@ test("incomeSplit: expenses with the buffer, the average pay-in, and the rest", 
       { month: "2026-10", account: "a", value: 2000 * EUR, payIn: 800 * EUR },
     ],
   });
-  // 3,000 income: 1,980 expenses with the buffer, 600 paid in on average.
-  assert.deepEqual(F.incomeSplit(F.metrics(s)), { expenses: 1980 * EUR, invested: 600 * EUR, leftOver: 420 * EUR, over: 0 });
+  // 3,000 income: 1,800 estimated expenses before buffer, 600 paid in on average.
+  assert.deepEqual(F.incomeSplit(F.metrics(s)), { expenses: 1800 * EUR, invested: 600 * EUR, leftOver: 600 * EUR, over: 0 });
 
-  const more = F.saveMonth(s, "2026-10", [{ account: "a", value: 2000 * EUR, payIn: 2000 * EUR }]);
-  assert.deepEqual(F.incomeSplit(F.metrics(more)), { expenses: 1980 * EUR, invested: 1200 * EUR, leftOver: 0, over: 180 * EUR });
+  const more = F.saveMonth(s, "2026-10", [{ account: "a", value: 2000 * EUR, payIn: 2200 * EUR }]);
+  assert.deepEqual(F.incomeSplit(F.metrics(more)), { expenses: 1800 * EUR, invested: 1300 * EUR, leftOver: 0, over: 100 * EUR });
 
   const out = F.saveMonth(s, "2026-10", [{ account: "a", value: 2000 * EUR, payIn: -1000 * EUR }]);
-  assert.deepEqual(F.incomeSplit(F.metrics(out)), { expenses: 1980 * EUR, invested: 0, leftOver: 1020 * EUR, over: 0 }, "withdrawals invest nothing");
+  assert.deepEqual(F.incomeSplit(F.metrics(out)), { expenses: 1800 * EUR, invested: 0, leftOver: 1200 * EUR, over: 0 }, "withdrawals invest nothing");
 
-  assert.deepEqual(F.incomeSplit(F.metrics({ ...s, records: [] })), { expenses: 1980 * EUR, invested: 0, leftOver: 1020 * EUR, over: 0 });
+  assert.deepEqual(F.incomeSplit(F.metrics({ ...s, records: [] })), { expenses: 1800 * EUR, invested: 0, leftOver: 1200 * EUR, over: 0 });
   assert.equal(F.incomeSplit(F.metrics({ ...s, income: [] })), null);
 });
 
@@ -731,7 +732,7 @@ test("a version 1 file is upgraded: euros, and the categories its items use", ()
   assert.deepEqual(s.expenses.map((e) => e.active), [true, true, true, true], "every expense was active");
   assert.equal("active" in s.income[0], false);
   assert.deepEqual(s.records, v1.records.map((r) => ({ ...r, oneOff: 0 })));
-  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules"]);
+  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules", "purchases", "tripAllowance", "trips"]);
   assert.equal(v1.expenses[1].category, "housing", "the parsed value is left alone");
 
   assert.match(F.parseStore({ ...v1, extra: 1 }).error, /unknown field "extra"/);
@@ -758,7 +759,7 @@ test("a version 2 file is upgraded: every expense is active", () => {
   assert.deepEqual(s.settings, { ...v2.settings, numberFormat: "1.000.000,00", expectedReturn: 8, inflation: 3, birthYear: null, retirementAge: 67, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 });
   assert.deepEqual(s.expenses, v2.expenses.map((e) => ({ ...e, active: true, essential: false, from: null, until: null })));
   assert.deepEqual(s.income, v2.income.map((i) => ({ ...i, from: null, until: { at: "retirement" }, pension: null, depot: null })));
-  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules"]);
+  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules", "purchases", "tripAllowance", "trips"]);
   assert.equal("active" in v2.expenses[0], false, "the parsed value is left alone");
   assert.equal(F.metrics(s).baseExpenses, 100 + 30 / 12);
 
@@ -1044,6 +1045,7 @@ test("a version 8 file is upgraded: expenses always count, income until retireme
     accounts: [],
     events: [],
     payInSchedules: [],
+    purchases: [], tripAllowance: { annual: 0, retirementAnnual: null }, trips: [],
     payInChanges: [],
     flat: null,
   });
@@ -1418,7 +1420,7 @@ test("emergency fund: the emergency-fund accounts in months of expenses, and wha
   assert.equal(F.emergencyFund(5000, 0, 6).months, null);
 
   let s = F.emptyStore();
-  s = F.saveItem(s, "expenses", { id: "e", name: "Rent", category: "", amount: 2000 * EUR, everyMonths: 1, from: null, until: null, active: true, essential: false }).store;
+  s = F.saveItem(s, "expenses", { id: "e", name: "Rent", category: "", amount: 2000 * EUR, everyMonths: 1, from: null, until: null, active: true, essential: true }).store;
   s = F.saveAccount(s, null, "Broker", "invested").store;
   s = F.saveAccount(s, null, "Flat savings", "cash").store;
   assert.equal(F.metrics(s).emergency, null, "no emergency-fund account: cash isn't one");
@@ -3526,4 +3528,99 @@ test("three payment dates after rollover can still give exactly zero gain", () =
   const series = F.portfolioSeries(s);
   assert.equal(series[1].flows.length, 3);
   assert.equal(F.moneyWeighted(series), 0);
+});
+
+const phone = { id: "p", name: "Phone", amount: 600 * EUR, everyMonths: 24, retirementMonths: 60, essential: true };
+const trip = { id: "t", name: "Vienna", month: "2026-02", planned: false, transport: "Train", amount: 750 * EUR, costs: null };
+
+test("regular expenses alone get the buffer, including for Lean FI and emergency coverage", () => {
+  const s = store({
+    settings: { ...F.DEFAULT_SETTINGS, bufferPercent: 10, withdrawalRate: 4 },
+    expenses: [
+      { amount: 1000 * EUR, everyMonths: 1, essential: true },
+      { amount: 200 * EUR, everyMonths: 1, until: { at: "retirement" } },
+      { amount: 50 * EUR, everyMonths: 1, from: { at: "retirement" } },
+    ],
+    income: [{ amount: 100 * EUR, everyMonths: 1, until: null }],
+    purchases: [phone, { ...phone, id: "q", essential: false, retirementMonths: 0 }],
+    tripAllowance: { annual: 2400 * EUR, retirementAnnual: 3600 * EUR },
+    accounts: [{ id: "a", kind: "emergency" }],
+    records: [{ account: "a", month: "2026-01", value: 3375 * EUR }],
+  });
+  const m = F.metrics(s, "2026-02");
+  assert.deepEqual(m.budget.expenses.essential, { monthly: 1025 * EUR, total: 1125 * EUR });
+  assert.equal(m.emergency.months, 3);
+  assert.equal(m.baseExpenses, 1450 * EUR);
+  assert.equal(m.buffer, 120 * EUR);
+  assert.equal(m.expenses, 1570 * EUR);
+  assert.equal(m.retirementExpenses, 1360 * EUR);
+  assert.equal(m.retiredNeed, 1365 * EUR);
+  close(m.fiNumber, 1365 * EUR * 300, "FI");
+  const retirement = F.monthIndex("2030-01");
+  for (const index of [retirement - 1, retirement, retirement + 1]) {
+    const b = F.budget(s, index, retirement);
+    assert.equal(F.needIn(s, index, retirement), b.need);
+    assert.equal(F.needIn(s, index, retirement, { essential: true }), b.essentialNeed);
+    assert.equal(b.essentialNeed, (index < retirement ? 1025 : 1010) * EUR);
+  }
+});
+
+test("purchases and a fixed allowance work alone, trip records never change the plan", () => {
+  const purchases = store({ purchases: [{ ...phone, retirementMonths: null }] });
+  assert.ok(F.hasExpenses(purchases));
+  assert.equal(F.fiOutlook(purchases).milestones().lean.fiNumber, 25 * EUR * 300);
+  const s = store({ tripAllowance: { annual: 1200 * EUR, retirementAnnual: 0 } });
+  assert.ok(F.hasExpenses(s));
+  const m = F.metrics(s);
+  assert.equal(m.baseExpenses, 100 * EUR);
+  assert.equal(m.retirementExpenses, 0);
+  assert.equal(m.fiNumber, 0);
+  assert.equal(m.budget.expenses.essential.total, 0);
+  const costs = { transport: 30000, stay: 40000, local: 500, food: 2500, other: 500 };
+  const planned = { ...trip, id: "u", planned: true, amount: null, costs };
+  assert.equal(F.tripTotal(planned), 73500);
+  assert.equal(F.tripTotal(trip), 75000);
+  const logged = { ...s, trips: [trip, planned] };
+  assert.deepEqual(F.parseStore(logged).store, logged);
+  assert.deepEqual(F.metrics(logged), m);
+  assert.equal(F.hasExpenses({ ...F.emptyStore(), trips: [trip] }), false);
+  assert.equal(F.hasExpenses({ ...F.emptyStore(), tripAllowance: { annual: 0, retirementAnnual: 200 } }), true);
+});
+
+test("version 21 keeps old estimates intact, invalid planning data is refused", () => {
+  const s = store({ expenses: [true, false].map((active, i) => ({
+    id: String(i), active, essential: false, name: i ? "Trips" : "Purchases", amount: 12345, everyMonths: 1, category: "",
+  })) });
+  const { purchases, trips, tripAllowance, ...old } = s;
+  old.version = 21;
+  assert.deepEqual(F.parseStore(old).store, s);
+  assert.equal(F.parseStore({ ...old, trips: [] }).ok, false);
+  assert.deepEqual(F.parseStore({ ...s, purchases: [phone] }).store.purchases, [phone]);
+  for (const bad of [
+    { purchases: [phone, phone] }, { purchases: [{ ...phone, everyMonths: 0 }] },
+    { purchases: [{ ...phone, retirementMonths: -1 }] }, { purchases: [{ ...phone, amount: 0 }] },
+    { purchases: [{ ...phone, essential: 1 }] }, { tripAllowance: { annual: -1, retirementAnnual: null } },
+    { trips: [trip, trip] }, { trips: [{ ...trip, costs: {} }] }, { trips: [{ ...trip, planned: "yes" }] },
+    { trips: [{ ...trip, month: "2026-13" }] }, { trips: [{ ...trip, amount: null }] },
+    { trips: [{ ...trip, amount: null, costs: { unexpected: 123 } }] },
+  ]) assert.equal(F.parseStore({ ...s, ...bad }).ok, false, JSON.stringify(bad));
+});
+
+test("every forecast and spend more or less use the replacement and trip amounts for that plan's retirement", () => {
+  const base = renting();
+  const settings = { ...base.settings, bufferPercent: 0 };
+  // 25 + 200 while working, 10 + 300 in retirement. With no buffer
+  // the same amounts as two regular payments must give the same plans.
+  const planned = { ...base, settings, purchases: [phone], tripAllowance: { annual: 240000, retirementAnnual: 360000 }, trips: [trip] };
+  const equivalent = { ...base, settings, expenses: [...base.expenses,
+    { amount: 22500, everyMonths: 1, until: { at: "retirement" } },
+    { amount: 31000, everyMonths: 1, from: { at: "retirement" } },
+  ] };
+  const now = "2026-11";
+  const a = F.fiOutlook(planned, now);
+  const b = F.fiOutlook(equivalent, now);
+  const values = (outlook) => outlook.plans("today").plans.map((plan) => plan.values);
+  assert.deepEqual(values(a), values(b));
+  assert.deepEqual(a.milestones().coast, b.milestones().coast);
+  assert.deepEqual(F.spendingWhatIf(planned, now), F.spendingWhatIf(equivalent, now));
 });

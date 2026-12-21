@@ -511,14 +511,17 @@ function keepingDrafts(draw = render) {
       // Checkboxes by name and value: several can share a name.
       if (Array.isArray(value)) {
         const box = [...form.elements].find((el) => el.type === "checkbox" && el.name === name && el.value === value[0]);
-        if (box) box.checked = value[1];
+        if (box) {
+          box.checked = value[1];
+          if (box.name === "different") box.dispatchEvent(new Event("change"));
+        }
         continue;
       }
       const el = form.elements.namedItem(name);
       if (!el || el instanceof RadioNodeList) continue;
       el.value = value;
       // A choice shows its field: a start or end, the future pay-in.
-      if (el.tagName === "SELECT" && el.closest(".bound, .schedule-form")) el.dispatchEvent(new Event("change"));
+      if (el.tagName === "SELECT" && el.closest(".bound, .schedule-form, .trip-form")) el.dispatchEvent(new Event("change"));
     }
   });
   if (focused && focused[0] >= 0) forms()[focused[0]]?.elements.namedItem(focused[1])?.focus?.();
@@ -548,6 +551,8 @@ const state = {
   // edit cancelled: { category, name, values }, values being what was typed
   // in the fields of either kind, by name.
   incomeDraft: null,
+  planEdit: null, // { kind, item } for an open purchase, trip or allowance form
+  selectedTrip: null,
   editingEvent: null, // planned one-off being edited
   editingPayIn: null, // "now" or the id of a planned pay-in change being edited
   renaming: null, // { list: "accounts" | "expenses" | "income", key: account id or category name }
@@ -590,6 +595,7 @@ async function request(method, body) {
 
 // Takes what the server returned for GET (or a 409) as the current data.
 function adopt(json) {
+  state.planEdit = null;
   if (state.notice?.retry) state.notice = null;
   state.revision = json.revision;
   if (json.file) state.file = json.file;
@@ -767,6 +773,7 @@ function showLocked() {
   state.importText = "";
   state.importPlan = null;
   state.editing = { expenses: null, income: null };
+  state.planEdit = state.selectedTrip = null;
   state.incomeDraft = null;
   state.editingEvent = null;
   state.editingPayIn = null;
@@ -865,6 +872,7 @@ addEventListener("beforeunload", (event) => {
 });
 addEventListener("hashchange", () => {
   state.view = viewFromHash();
+  state.planEdit = null;
   state.notice = null;
   state.renaming = null;
   render();
@@ -999,7 +1007,7 @@ function render() {
   } else if (state.store) {
     const views = {
       dashboard: viewDashboard,
-      expenses: () => viewItems("expenses"),
+      expenses: viewExpenses,
       income: () => viewItems("income"),
       portfolio: viewPortfolio,
       forecast: viewForecast,
@@ -1043,9 +1051,8 @@ function tile(label, value, detail, extra) {
 function viewDashboard() {
   const store = state.store;
   const m = F.metrics(store);
-  const { bufferPercent } = store.settings;
-  const empty = store.income.length === 0 && store.expenses.length === 0 && store.records.length === 0;
-  const expenses = F.counted(store.expenses);
+  const hasExpenses = F.hasExpenses(store);
+  const empty = store.income.length === 0 && store.expenses.length === 0 && store.records.length === 0 && !hasExpenses;
 
   // Opens the portfolio on the first month without values.
   const missing = F.missingMonths(m.latestMonth);
@@ -1056,9 +1063,11 @@ function viewDashboard() {
   const tiles = h("div", { class: "tiles" },
     tile("Monthly income", store.income.length ? money(m.income) : "–",
       store.income.length ? `net, ${money(m.income * 12)} a year` : h("a", { href: "#income" }, "Add income")),
-    tile("Monthly expenses", expenses.length ? money(m.expenses) : "–",
-      expenses.length
-        ? `incl. ${percentUnit.format(bufferPercent)} buffer (${money(m.buffer)})`
+    tile(["Estimated living costs", info("estimated living costs",
+      "Monthly estimates before the buffer. Basic costs include essentials only. The retirement estimate uses the expenses, purchases and trip allowance that would apply if you retired today, before income.")],
+      hasExpenses ? money(m.baseExpenses) : "–",
+      hasExpenses
+        ? h("a", { href: "#expenses" }, `Basic ${money(m.budget.expenses.essential.monthly)} · If retired today ${money(m.retirementExpenses)}`)
         : h("a", { href: "#expenses" }, store.expenses.length ? "All expenses are inactive" : "Add expenses")),
     tile(["Investment rate", m.investmentRate === null ? null
       : info("the investment rate", `The share of your net income you invest: ${payInSource(m.payIn)}, ${money(m.payIn.amount)} a month, of ${money(m.income)}. One-offs do not count.`)],
@@ -1098,11 +1107,15 @@ function viewDashboard() {
   const returns = returnsCard(store, m.series);
   if (returns) parts.push(returns);
 
-  const breakdown = (kind, total) => {
-    const groups = F.byCategory(m.budget[kind].now);
+  const breakdown = (total) => {
+    const groups = F.byCategory(m.budget.expenses.now);
+    const { purchases, trips } = m.budget.expenses;
+    if (purchases > 0) groups.push({ category: "Planned purchases", monthly: purchases });
+    if (trips > 0) groups.push({ category: "Trip allowance", monthly: trips });
     if (groups.length === 0) return null;
+    groups.sort((a, b) => b.monthly - a.monthly);
     const max = groups[0].monthly;
-    return card(`${KINDS[kind].title} by category`,
+    return card("Estimated living costs",
       h("ul", { class: "bars" }, groups.map((g) => {
         const fill = h("div", { class: "bar-fill" });
         fill.style.width = `${(g.monthly / max) * 100}%`;
@@ -1111,7 +1124,7 @@ function viewDashboard() {
           h("div", { class: "bar" }, fill));
       })));
   };
-  const columns = [incomeCard(m), netWorthCard(m), breakdown("expenses", m.baseExpenses)].filter(Boolean);
+  const columns = [incomeCard(m), netWorthCard(m), breakdown(m.baseExpenses)].filter(Boolean);
   if (columns.length) parts.push(h("div", { class: "columns" }, columns));
   return h("div", null, parts);
 }
@@ -1123,12 +1136,12 @@ function viewDashboard() {
 function milestonesCard(m) {
   const store = state.store;
   const { withdrawalRate, expectedReturn, birthYear, retirementAge } = store.settings;
-  const expenses = F.counted(store.expenses);
+  const hasExpenses = F.hasExpenses(store);
   const o = outlook(store);
   const known = o.known;
   const head = h("div", { class: "card-head" }, h("h2", null, "Milestones"),
-    expenses.length && known ? h("span", { class: "muted" }, `at ${percentUnit.format(expectedReturn)} return and ${money(o.payIn.invested)} a month${o.payIn.changes.length ? " for now" : ""}`) : null);
-  if (expenses.length === 0) {
+    hasExpenses && known ? h("span", { class: "muted" }, `at ${percentUnit.format(expectedReturn)} return and ${money(o.payIn.invested)} a month${o.payIn.changes.length ? " for now" : ""}`) : null);
+  if (!hasExpenses) {
     return h("section", { class: "card milestones" }, head,
       h("p", { class: "muted" }, h("a", { href: "#expenses" }, store.expenses.length ? "All expenses are inactive" : "Add expenses"), ", for the FI number."));
   }
@@ -1146,7 +1159,7 @@ function milestonesCard(m) {
           ? ["The ", h("a", { href: "#forecast" }, "Forecast"), `'s Stop investing pays in ${money(store.settings.coastPayIn)} a month after it, as set in `, settingsLink("data"), "."]
           : ["As the ", h("a", { href: "#forecast" }, "Forecast"), "'s Stop investing counts it."]] },
     lean && { name: "Lean FI", what: "essential expenses only", number: lean.fiNumber, progress: lean.progress, months: lean.months, never,
-      about: ["FI on the leanest budget: the FI number, worked out the same way, with only the expenses marked Essential.",
+      about: ["FI on the leanest budget: the FI number, worked out the same way, with only expenses and purchases marked Essential.",
         ["Mark them on the ", h("a", { href: "#expenses" }, "Expenses"), " page."]] },
     { name: "FI", what: "all expenses", number: fi.fiNumber, progress: fi.progress, months: fi.months, never,
       about: [`The FI number: what the portfolio needs to pay your expenses for good, ${multiple} × yearly expenses at a ${rate} withdrawal rate.`,
@@ -1199,10 +1212,9 @@ function milestonesCard(m) {
 function incomeCard(m) {
   const split = F.incomeSplit(m);
   if (!split) return null;
-  const { bufferPercent } = state.store.settings;
   const months = m.payIn?.months;
   const parts = [
-    ["expenses", "Expenses", `incl. ${percentUnit.format(bufferPercent)} buffer`, split.expenses],
+    ["expenses", "Estimated living costs", "before buffer", split.expenses],
     ["invested", "Invested", m.payIn ? (months === null ? "planned" : months === 1 ? "last month's pay-in" : `${months}-month average`) : null, m.payIn ? split.invested : null],
     ["left", "Left over", null, split.over > 0 ? null : split.leftOver],
   ];
@@ -1260,7 +1272,10 @@ function netWorthCard(m) {
 // and expenses.
 function emergencyFund(m) {
   const e = m.emergency;
-  if (e === null || e.months === null) return null;
+  if (e === null) return null;
+  if (e.months === null) return h("p", { class: "emergency" },
+    "For emergency fund coverage, mark ", h("a", { href: "#expenses" }, "expenses"), " or ",
+    h("a", { href: "#expenses/purchases" }, "purchases"), " as Essential.");
   let target = null;
   if (e.target > 0) {
     const share = e.months / e.target;
@@ -1272,7 +1287,7 @@ function emergencyFund(m) {
   return h("div", { class: e.target > 0 && e.short === 0 ? "emergency reached" : "emergency" },
     h("div", { class: "bar-text" },
       h("span", null, "Emergency fund", info("the emergency fund",
-        `How long your emergency-fund accounts alone would pay your expenses, ${money(m.expenses)} a month with buffer. Cash accounts don't count.`,
+        `How long your emergency-fund accounts alone would cover basic living costs, ${money(m.budget.expenses.essential.total)} a month including the buffer on regular essentials. Cash accounts don't count.`,
         ["The months you aim for are set in ", settingsLink("data"), "; 0 sets none."])),
       h("span", { class: "num" }, e.months >= 1 ? duration(Math.floor(e.months)) : "Less than a month")),
     target,
@@ -1281,7 +1296,7 @@ function emergencyFund(m) {
 
 // No active expenses, no FI number: the history then has no goal line, and
 // there is no path to FI.
-const chartGoal = (m) => (F.counted(state.store.expenses).length ? m.fiNumber : 0);
+const chartGoal = (m) => (F.hasExpenses(state.store) ? m.fiNumber : 0);
 const hasPath = (m) => chartGoal(m) > 0 && outlook(state.store).fiNumber > 0;
 
 // The Path to FI chart's projection, in the money the switch says.
@@ -1632,7 +1647,265 @@ function healthCard() {
     form, result);
 }
 
-function viewItems(kind) {
+// ---------------------------------------------------------------- expenses
+
+const BOX = ["M3 7l9-5 9 5v10l-9 5-9-5z", "M3 7l9 5 9-5M12 12v10M7 5l9 5"];
+const PLANE = ["M3 8l8 1 6-6q4-2 4 2l-6 7 2 8-2 1-5-7-4 3v3l-2 1-1-4-2-2 1-1 3 1 4-4-7-2z"];
+
+function viewExpenses() {
+  const store = state.store;
+  const month = thisMonth();
+  const current = F.budget(store, month);
+  const costs = current.expenses;
+  const retired = F.budget(store, month, month).expenses;
+  const tabs = [
+    ["expenses", "Expenses", CALENDAR, costs.regular],
+    ["purchases", "Purchases", BOX, costs.purchases],
+    ["trips", "Trips", PLANE, costs.trips],
+  ];
+  const tab = tabs.find(([key]) => location.hash === `#expenses/${key}`)?.[0] ?? "expenses";
+  const estimate = (label, amount) => h("div", null, h("dt", null, label), h("dd", null, money(amount)));
+  return h("div", null,
+    card(null,
+      h("div", { class: "card-head" }, h("h2", null, "Monthly estimates"), h("span", { class: "muted" }, "Before buffer")),
+      h("dl", { class: "estimates" },
+        estimate("Basic living costs", costs.essential.monthly),
+        estimate("Estimated living costs", costs.monthly),
+        estimate("If retired today", retired.monthly)),
+      h("nav", { class: "expense-tabs", "aria-label": "Expense planning" }, tabs.map(([key, title, paths, amount]) =>
+        h("a", { href: key === "expenses" ? "#expenses" : `#expenses/${key}`, "aria-current": tab === key ? "page" : null },
+          icon(paths), title, h("span", null, `${money(amount)} / mo`)))),
+      h("details", { class: "cost-details" }, h("summary", null, "Buffer and Lean FI"),
+        h("p", null, `The ${percentUnit.format(store.settings.bufferPercent)} buffer applies only to regular expenses. It adds ${money(costs.buffer)} this month for a total of ${money(costs.total)} (${money(costs.total * 12)} a year).`),
+        h("p", null, `Basic living costs include essential expenses and purchases. With the buffer on regular essentials, one month of emergency savings is ${money(costs.essential.total)}.`),
+        h("p", null, `If you retired today, FI would count ${money(retired.total)} a month with buffer. Lean FI counts only essentials, ${money(retired.essential.total)} with buffer. Income that continues in retirement reduces what the portfolio pays.`))),
+    tab === "purchases" ? purchasesCard(costs, retired) : tab === "trips" ? tripsView(retired) : viewItems("expenses", current));
+}
+
+function editPlan(kind, item = null) {
+  state.planEdit = { kind, item };
+  state.focus = ".plan-form input";
+  render();
+}
+
+function planAmount(name, cents, required = true) {
+  return h("input", { name, class: "amount", inputmode: "decimal", autocomplete: "off", required,
+    placeholder: zero, value: cents == null ? "" : inputMoney(cents) });
+}
+
+function planActions() {
+  return h("div", { class: "form-actions" }, h("button", { class: "primary", type: "submit" }, "Save"),
+    h("button", { type: "button", onclick: () => { state.planEdit = null; render(); } }, "Cancel"));
+}
+
+function planButtons(kind, item) {
+  return h("div", { class: "form-actions" },
+    h("button", { class: "link", disabled: !!state.planEdit, onclick: () => editPlan(kind, item) }, kind === "trips" ? "Edit trip" : "Edit"),
+    h("button", { class: "link danger", disabled: !!state.planEdit, onclick: () => confirmDelete(`Delete ${item.name}?`, null,
+      () => commit(F.deleteItem(state.store, kind, item.id), `Deleted ${item.name}.`)) }, "Delete"));
+}
+
+function savePlanItem(kind, item) {
+  const store = state.store;
+  const list = [...store[kind]];
+  const index = list.findIndex((other) => other.id === item.id);
+  if (index === -1) list.push(item);
+  else list[index] = item;
+  state.planEdit = null;
+  if (kind === "trips") state.selectedTrip = item.id;
+  commit({ ...store, [kind]: list });
+}
+
+const intervalText = (months) => months === null ? "Same" : months === 0 ? "Stop"
+  : months === 12 ? "1 year" : months % 12 === 0 ? `${months / 12} years` : monthsText(months);
+
+function purchaseForm(item) {
+  const interval = (name, value, retirement = false) => {
+    const choices = [6, 12, 18, 24, 36, 48, 60, 72, 84, 96, 108, 120];
+    if (retirement) choices.unshift(null, 0);
+    if (!choices.includes(value)) choices.push(value);
+    return h("select", { name, value: value ?? "" },
+      choices.map((months) => h("option", { value: months ?? "" }, intervalText(months))));
+  };
+  return h("form", { class: "plan-form purchase-form", onsubmit: (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const name = data.get("name").trim();
+    const price = F.parseMoney(data.get("amount"));
+    if (!name) return showError(form, "Enter an item name.");
+    if (!price.ok || price.cents <= 0) return showError(form, "Enter a price above zero.");
+    savePlanItem("purchases", { id: item?.id ?? F.newId(), name, amount: price.cents, everyMonths: Number(data.get("everyMonths")),
+      retirementMonths: data.get("retirementMonths") === "" ? null : Number(data.get("retirementMonths")), essential: data.has("essential") });
+  } },
+    field("Item", h("input", { name: "name", required: true, autocomplete: "off", value: item?.name ?? "", placeholder: "Laptop" })),
+    field("Price", planAmount("amount", item?.amount)),
+    field("Replace every", interval("everyMonths", item?.everyMonths ?? 36)),
+    field("In retirement", interval("retirementMonths", item?.retirementMonths ?? null, true)),
+    h("div", { class: "check-row" }, h("label", { class: "check" },
+      h("input", { type: "checkbox", name: "essential", checked: item?.essential }), "Essential")),
+    planActions());
+}
+
+function purchasesCard(costs, retired) {
+  const { purchases, settings } = state.store;
+  const afterRetirement = thisMonth() >= F.retirementIndex(settings);
+  const edit = state.planEdit;
+  return card(null,
+    h("div", { class: "card-head" }, h("h2", null, "Purchases"),
+      edit ? null : h("button", { class: "primary", onclick: () => editPlan("purchases") }, "+ Add purchase")),
+    h("p", null, "Spread each price over the months between replacements."),
+    edit ? purchaseForm(edit.item) : null,
+    purchases.length ? h("div", { class: "purchases" },
+      h("div", { class: "purchase-row purchase-head" }, ["Item", "Price", "Replace every", "In retirement", "Per month"].map((label) => h("span", null, label))),
+      purchases.map((item) => h("div", { class: "purchase-row" },
+        h("span", null, item.name, item.essential ? h("span", { class: "badge" }, "Essential") : null),
+        h("span", { class: "num" }, moneyExact(item.amount)),
+        h("span", null, h("span", { class: "narrow" }, "Every "), intervalText(item.everyMonths)),
+        h("span", null, h("span", { class: "narrow" }, "In retirement · "), intervalText(item.retirementMonths)),
+        h("span", { class: "num strong" }, money(F.replacementCost(item, afterRetirement)), h("span", { class: "narrow" }, " / mo")),
+        planButtons("purchases", item)))) : null,
+    h("div", { class: "plan-total" }, `Now ${money(costs.purchases)} / mo`, h("span", null, `In retirement ${money(retired.purchases)} / mo`)));
+}
+
+function allowanceForm() {
+  const { annual, retirementAnnual } = state.store.tripAllowance;
+  const different = h("input", { type: "checkbox", name: "different", checked: retirementAnnual !== null });
+  const retirement = planAmount("retirementAnnual", retirementAnnual);
+  const override = field("Annual amount in retirement", retirement);
+  const update = () => { override.hidden = retirement.disabled = !different.checked; };
+  different.addEventListener("change", update);
+  update();
+  return h("form", { class: "plan-form", onsubmit: (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const current = F.parseMoney(data.get("annual"));
+    const after = different.checked ? F.parseMoney(data.get("retirementAnnual")) : null;
+    if (!current.ok || current.cents < 0 || (after && (!after.ok || after.cents < 0))) return showError(form, "Enter an annual amount of zero or more.");
+    state.planEdit = null;
+    commit({ ...state.store, tripAllowance: { annual: current.cents, retirementAnnual: after?.cents ?? null } });
+  } }, field("Annual amount", planAmount("annual", annual)),
+  h("div", { class: "check-row" }, h("label", { class: "check" }, different, "Different amount in retirement")), override, planActions());
+}
+
+function tripForm(item) {
+  const select = (name, choices, value) => h("select", { name, value }, choices.map((label) => h("option", null, label)));
+  const mode = select("mode", ["One total", "Itemized"], item?.costs ? "Itemized" : "One total");
+  const amount = planAmount("amount", item ? F.tripTotal(item) : null);
+  const total = field("Trip total", amount);
+  const costs = h("div", { class: "trip-inputs" }, Object.entries(F.TRIP_COSTS).map(([key, label]) =>
+    field(label, planAmount(key, item?.costs?.[key], false))));
+  const preview = h("output", null);
+  const recalculate = () => {
+    const amounts = [...costs.querySelectorAll("input")].map((input) => F.parseMoney(input.value.trim() || "0"));
+    const valid = amounts.every((v) => v.ok && v.cents >= 0);
+    const sum = valid ? amounts.reduce((sum, v) => sum + v.cents, 0) : null;
+    preview.textContent = valid ? `Trip total ${moneyExact(sum)}` : "Check the costs";
+    return sum;
+  };
+  costs.addEventListener("input", recalculate);
+  costs.append(preview);
+  const update = () => {
+    const split = mode.value === "Itemized";
+    total.hidden = amount.disabled = split;
+    costs.hidden = !split;
+  };
+  mode.addEventListener("change", () => {
+    // When collapsing a breakdown, keep the total of the edited costs.
+    if (!costs.hidden && mode.value === "One total") {
+      const sum = recalculate();
+      if (sum !== null) amount.value = inputMoney(sum);
+    }
+    update();
+  });
+  update();
+  queueMicrotask(recalculate); // after keepingDrafts restores the fields
+  return h("form", { class: "plan-form trip-form", onsubmit: (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const name = data.get("name").trim();
+    const month = F.parseMonth(data.get("month"));
+    if (!name) return showError(form, "Enter a trip name.");
+    if (!month) return showError(form, MONTH_ERROR);
+    const split = mode.value === "Itemized";
+    if (split && !Object.keys(F.TRIP_COSTS).some((key) => data.get(key).trim())) return showError(form, "Enter at least one cost.");
+    const values = {};
+    for (const key of split ? Object.keys(F.TRIP_COSTS) : ["amount"]) {
+      const cost = F.parseMoney(data.get(key).trim() || "0");
+      if (!cost.ok || cost.cents < 0) return showError(form, `Enter zero or more for ${F.TRIP_COSTS[key] ?? "the trip total"}.`);
+      values[key] = cost.cents;
+    }
+    const trip = { id: item?.id ?? F.newId(), name, month, planned: data.get("status") === "Planned", transport: data.get("mainTransport"),
+      amount: split ? null : values.amount, costs: split ? values : null };
+    if (!F.isCents(F.tripTotal(trip))) return showError(form, "Trip total is too large.");
+    savePlanItem("trips", trip);
+  } },
+    field("Trip name", h("input", { name: "name", required: true, autocomplete: "off", value: item?.name ?? "", placeholder: "Lisbon" })),
+    field("Month", monthField({ name: "month", value: item?.month ?? F.currentMonth(), required: true })),
+    field("Status", select("status", ["Taken", "Planned"], item?.planned ? "Planned" : "Taken")),
+    field("Main transport", select("mainTransport", F.TRANSPORT, item?.transport ?? F.TRANSPORT[0])),
+    field("Costs", mode), total, costs, planActions());
+}
+
+function tripDetails(item, yearTrips) {
+  const total = F.tripTotal(item);
+  const costs = Object.entries(item.costs ?? {}).filter(([, amount]) => amount > 0);
+  const yearTotal = (planned) => yearTrips.filter((trip) => trip.planned === planned).reduce((sum, trip) => sum + F.tripTotal(trip), 0);
+  return h("div", { class: "trip-details" },
+    h("div", { class: "card-head" }, h("h2", null, item.name), h("span", { class: "badge" }, item.planned ? "Planned" : "Taken")),
+    h("p", null, `${monthLabel(item.month)} · ${item.transport}`),
+    costs.length ? [
+      h("div", { class: "split", "aria-hidden": "true" }, costs.map(([key, amount]) => {
+        const part = h("span", { class: `part trip-${key}` });
+        part.style.flexGrow = String(amount);
+        return part;
+      })),
+      h("ul", { class: "split-list" }, costs.map(([key, amount]) => h("li", null,
+        h("span", { class: `swatch trip-${key}` }), F.TRIP_COSTS[key], h("span", { class: "num" }, moneyExact(amount))))),
+    ] : null,
+    h("div", { class: "plan-total" }, h("span", null, item.planned ? "Estimated trip cost " : "Trip total ", h("strong", null, moneyExact(total))), planButtons("trips", item)),
+    h("div", { class: "plan-total" }, h("strong", null, item.month.slice(0, 4)),
+      h("span", null, `${moneyExact(yearTotal(false))} spent`), h("span", null, `${moneyExact(yearTotal(true))} planned`)));
+}
+
+function tripsView(retired) {
+  const { trips, tripAllowance } = state.store;
+  const edit = state.planEdit;
+  const sorted = [...trips].sort((a, b) => b.month.localeCompare(a.month));
+  const years = Map.groupBy(sorted, (trip) => trip.month.slice(0, 4));
+  const selected = trips.find((trip) => trip.id === state.selectedTrip) ?? sorted.find((trip) => !trip.planned) ?? sorted[0];
+  const choose = (id) => { state.selectedTrip = id; render(); };
+  const entry = (item) => `${monthLabel(item.month)} · ${item.planned ? "Planned" : "Taken"}`;
+  const list = selected && h("div", { class: "trip-browser" },
+    h("select", { "aria-label": "Choose a trip", class: "narrow", value: selected.id, disabled: !!edit, onchange: (event) => choose(event.target.value) },
+      sorted.map((item) => h("option", { value: item.id }, `${item.name} · ${entry(item)}`))),
+    h("div", { class: "trip-list" }, [...years].map(([year, items]) => [
+      h("h3", null, year),
+      items.map((item) => h("button", { "aria-pressed": String(item === selected), disabled: !!edit, onclick: () => choose(item.id) },
+        h("span", null, item.name, h("small", null, entry(item))), h("span", { class: "num" }, money(F.tripTotal(item))))),
+    ])),
+    tripDetails(selected, years.get(selected.month.slice(0, 4))));
+  return [
+    card(null,
+      h("div", { class: "card-head" }, h("h2", null, "Annual trip allowance"),
+        edit?.kind === "allowance" ? null : [
+          h("span", null, `${money(tripAllowance.annual)} / year → ${money(tripAllowance.annual / 12)} / mo`),
+          tripAllowance.retirementAnnual === null ? null : h("span", null, `In retirement ${money(retired.trips)} / mo`),
+          h("button", { disabled: !!edit, onclick: () => editPlan("allowance") }, "Edit allowance"),
+        ]),
+      h("p", null, "Individual trips never change this allowance or your FI estimate."),
+      edit?.kind === "allowance" ? allowanceForm() : null),
+    card(null,
+      h("div", { class: "card-head" }, h("h2", null, "Trips"),
+        trips.length ? h("span", null, `${trips.length} ${trips.length === 1 ? "trip" : "trips"} across ${years.size} ${years.size === 1 ? "year" : "years"}`) : null,
+        edit?.kind === "trips" ? null : h("button", { class: "primary", disabled: !!edit, onclick: () => editPlan("trips") }, "+ Add trip")),
+      edit?.kind === "trips" ? tripForm(edit.item) : list || h("p", null, "Add a past or planned trip with a single total or a breakdown of costs.")),
+  ];
+}
+
+function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   const store = state.store;
   const names = KINDS[kind];
   const items = store[kind];
@@ -1640,29 +1913,12 @@ function viewItems(kind) {
   const retirement = F.retirementIndex(store.settings);
   // This month's: what counts, what starts later or has ended, and the
   // inactive expenses.
-  const b = F.budget(store, thisMonth());
   const { now: active, later, ended, inactive } = b[kind];
   const editing = items.find((item) => item.id === state.editing[kind]) ?? null;
 
-  let summary;
-  if (kind === "expenses") {
-    const { monthly, buffer, total, essential } = b.expenses;
-    const off = inactive.reduce((t, item) => t + F.monthlyAmount(item), 0);
-    summary = h("dl", { class: "summary" },
-      h("div", null, h("dt", null, "Regular expenses"), h("dd", { class: "num" }, `${money(monthly)} / month`)),
-      h("div", null, h("dt", null, `Buffer, ${percentUnit.format(store.settings.bufferPercent)}`), h("dd", { class: "num" }, `${money(buffer)} / month`)),
-      h("div", null, h("dt", null, "Total"), h("dd", { class: "num strong" }, `${money(total)} / month · ${money(total * 12)} / year`)),
-      active.some((item) => item.essential)
-        ? h("div", null, h("dt", null, "Essential, for Lean FI"), h("dd", { class: "num" }, `${money(essential.monthly)} / month · ${money(essential.total)} with buffer`))
-        : null,
-      inactive.length
-        ? h("div", null, h("dt", null, "Inactive, not counted"), h("dd", { class: "num muted" }, `${money(off)} / month`))
-        : null);
-  } else {
-    const { monthly } = b.income;
-    summary = h("dl", { class: "summary" },
-      h("div", null, h("dt", null, "Net income"), h("dd", { class: "num strong" }, `${money(monthly)} / month · ${money(monthly * 12)} / year`)));
-  }
+  const summary = kind === "income" ? h("dl", { class: "summary" },
+    h("div", null, h("dt", null, "Net income"), h("dd", { class: "num strong" },
+      `${money(b.income.monthly)} / month · ${money(b.income.monthly * 12)} / year`))) : null;
 
   const categories = store.categories[kind];
   // A state pension is worked out from Rentenpunkte, an
@@ -1860,7 +2116,7 @@ function viewItems(kind) {
       kind === "expenses"
         ? h("div", { class: "check-row" },
             h("label", { class: "check" }, h("input", { type: "checkbox", name: "essential", checked: editing?.essential ?? false }), "Essential"),
-            info("Essential", "Needed even on the leanest budget, such as rent, food and insurance.", "Essential expenses make up Lean FI on the dashboard."))
+            info("Essential", "Needed even on the leanest budget, such as rent, food and insurance.", "Basic living costs, Lean FI and emergency coverage include essentials."))
         : null,
     ];
   }
@@ -1916,9 +2172,9 @@ function viewItems(kind) {
   };
   apart("Later", later, "not in this month's total");
   apart("Ended", ended, "no longer counted");
-  apart("Inactive", inactive, "not counted");
+  apart("Inactive", inactive, `${money(inactive.reduce((t, item) => t + F.monthlyAmount(item), 0))} excluded`);
 
-  return h("div", null,
+  return h("div", { class: "stack" },
     card([names.title, kind === "income"
       ? info("income", "Regular income after tax, such as a salary, rent or a pension. A yearly bonus counts as one twelfth a month.",
           `For your state pension, pick the category ${F.STATE_PENSION}: its amount is worked out from your Rentenpunkte.`,
@@ -2371,7 +2627,7 @@ function forecastPlans(store) {
 function forecastMissing(store) {
   const missing = [];
   if (store.settings.birthYear === null) missing.push(h("li", null, "your year of birth, in ", settingsLink("general")));
-  if (F.counted(store.expenses).length === 0) missing.push(h("li", null, "your ", h("a", { href: "#expenses" }, "expenses"), ", for the FI number"));
+  if (!F.hasExpenses(store)) missing.push(h("li", null, "your ", h("a", { href: "#expenses" }, "expenses"), ", for the FI number"));
   return missing;
 }
 
@@ -2735,7 +2991,7 @@ function spendCard(store) {
     ? ["As now", h("span", { class: "payin-sub" }, ` ${money(r.monthly)}`)]
     : [signedPercent(row.percent / 100), h("span", { class: "payin-sub" }, ` ${signedMoney(row.monthly)}`)]);
   const about = info("spend more or less",
-    `When you could stop working if you spent a share more or less than now, from now on and for good: every expense, and the buffer with it. At the expected return of ${percentUnit.format(o.rates.mid)}, as Stop working counts it.`,
+    `When you could stop working if you spent a share more or less than now, from now on and for good: regular expenses with their buffer, purchases and the trip allowance. At the expected return of ${percentUnit.format(o.rates.mid)}, as Stop working counts it.`,
     "Your income stays the same: what you spend less, you pay in while you work, on top of what you pay in now; what you spend more comes out of that, never below 0. It rises with inflation, like your expenses.",
     "So spending less counts twice: you pay in more, and the portfolio needs less to live off, as the FI number falls with your expenses.",
     `Next to each share, what it changes a month now, with the buffer. As now: your expenses this month, ${money(r.monthly)}.`,
@@ -3320,8 +3576,8 @@ function assumptionsForm(store) {
     field("Safe withdrawal rate (%)", h("input", { name: "withdrawalRate", inputmode: "decimal", value: plainRate.format(withdrawalRate), required: true }),
       "The share of the portfolio you plan to spend each year once financially independent.",
       "FI number = yearly expenses ÷ this rate: at 4 % that is 25 × yearly expenses. Many use 3 to 3.5 % for longer retirements or to allow for taxes."),
-    field("Buffer on expenses (%)", h("input", { name: "bufferPercent", inputmode: "decimal", value: plain.format(bufferPercent), required: true }),
-      "Added on top of regular expenses for irregular costs such as holidays and repairs."),
+    field("Buffer on regular expenses (%)", h("input", { name: "bufferPercent", inputmode: "decimal", value: plain.format(bufferPercent), required: true }),
+      "Applies only to regular expenses. Purchases and trips already have their own estimates."),
     field("Expected return, before inflation (%)", h("input", { name: "expectedReturn", inputmode: "decimal", value: plain.format(expectedReturn), required: true }),
       `The portfolio's yearly return, for the milestones, the Path to FI chart and the forecast; the chart and the forecast also show ${F.RETURN_SPREAD} points less and more.`,
       "World stocks have returned about 8 % a year over the long run, about 5 % after inflation, with many years far above or below that."),
@@ -3331,8 +3587,8 @@ function assumptionsForm(store) {
     field("Life expectancy", h("input", { name: "lifeExpectancy", inputmode: "numeric", value: String(lifeExpectancy), required: true }),
       "The age your money should last to. The forecast ends with that year, and a plan lasts when money is left then. An Altersvorsorgedepot pays out until then too.",
       "Planning to an age most people don't reach is the careful choice: 95 or 100 are common. Never below the retirement age."),
-    field("Emergency fund (months of expenses)", h("input", { name: "emergencyMonths", inputmode: "numeric", value: String(emergencyMonths), required: true }),
-      "How many months of expenses you want to keep in emergency-fund accounts, apart from the portfolio: 3 to 6 are common. 0 sets no target.",
+    field("Emergency fund (months of basic costs)", h("input", { name: "emergencyMonths", inputmode: "numeric", value: String(emergencyMonths), required: true }),
+      "One month covers essential expenses and purchases, plus the buffer on regular essentials. Set 0 for no target.",
       "The dashboard says how far your emergency fund goes, at the foot of Net worth."),
     h("div", { class: "form-actions" }, h("button", { type: "submit", class: "primary" }, "Save")));
 }
