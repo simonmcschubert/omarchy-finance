@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server  # noqa: E402
 
 STORE = {
-    "version": 21,
+    "version": 22,
     "settings": {
         "withdrawalRate": 4,
         "bufferPercent": 10,
@@ -39,6 +39,9 @@ STORE = {
     "records": [],
     "events": [],
     "payInSchedules": [],
+    "purchases": [],
+    "tripAllowance": {"annual": 0, "retirementAnnual": None},
+    "trips": [],
     "payInChanges": [],
     "flat": None,
 }

@@ -34,14 +34,26 @@ year after, paid out evenly in today's money until the life expectancy
 (85 at the least), less the tax. `incomeIn()` gives the income with it, as
 `budget()` and `needIn()` count it. One per file.
 
-**Essential**: an expense needed even on the leanest budget. The essential
-expenses make up Lean FI.
+A **purchase** is a replacement plan. Divide the price by the months
+between replacements. From each plan's retirement month, `retirementMonths`
+can keep the interval (null), change it or stop replacement (0).
+
+The **trip allowance** is an annual estimate divided by twelve. At
+retirement, `retirementAnnual` replaces it when set, including zero.
+Individual **trips** are optional records with a total or itemized
+costs. They never affect the budget or projections.
+
+**Essential** is a flag independent of category. Essential regular
+expenses and purchases make up **basic living costs**. **Estimated living
+costs** add the rest of the regular expenses and purchases, plus the trip
+allowance. **If retired today** uses retirement terms before income. All
+three estimates are monthly, before buffer.
 
 **Inactive**: an expense switched off. It stays in the list but counts
 nowhere. Income is never inactive.
 
-**Buffer**: a percentage added on top of the expenses, for what the list
-misses.
+The **buffer** applies only to the regular expenses included in a calculation.
+Purchases and the trip allowance already have their own estimates.
 
 **Life expectancy** (`lifeExpectancy`, 100 by default; 120 for files from
 before version 20): the age the money should last to. The forecast ends
@@ -103,7 +115,8 @@ deposit. It is either recorded with a month's values or planned for a
 specific date. Earlier plans with only a month keep their month-end timing.
 One-offs count as paid in, but never for the average pay-in.
 
-**Emergency fund**: the emergency-fund accounts, in months of expenses.
+The **emergency fund** counts months of basic living costs plus the
+buffer on regular essentials, paid from emergency-fund accounts.
 Cash accounts are not part of it. Files from before version 16 had no
 emergency-fund accounts: their cash accounts became them.
 
@@ -148,7 +161,7 @@ first month in which the portfolio reaches the FI number of retiring the
 month after, and only before retirement. **Time to FI** is the months until
 then.
 
-**Lean FI**: FI for the essential expenses only.
+**Lean FI** covers essential regular expenses with their buffer and essential purchases.
 
 **Coast FI**: from then on, the portfolio reaches the FI number by the
 retirement month without any more pay-ins (or, in the Forecast, with only
@@ -222,8 +235,8 @@ even at the low growth.
   January of the age picked, whatever the portfolio has then, drawn as
   the Forecast draws its plans, to the end of age 85 (`CHART_AGE`).
   Whether its money lasts is still worked out to the life expectancy.
-- _Spend more or less_ (`spendingWhatIf()`): every expense a share more
-  or less (`SPENDING_STEPS`), for good, with the income the same: what is
+- _Spend more or less_ (`spendingWhatIf()`) scales regular expenses, purchase
+  prices and both annual trip allowances (`SPENDING_STEPS`), for good, with the income the same: what is
   spent less is paid in while working, what is spent more comes out of
   the pay-in, never below 0.
 - _A one-off you haven't planned_ (`oneOffWhatIf()`): a one-off that is
