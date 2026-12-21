@@ -226,6 +226,10 @@ in your accounts.
 - **If retired today** uses the payments, replacement intervals and trip
   allowance that would apply if you stopped working now, before income.
 
+The tabs in the card below show the components of **Estimated living costs**.
+**Expenses** includes all current regular payments. **Purchases** shows the
+monthly replacement costs and **Trips** shows the monthly allowance.
+
 If you already have flat estimates for purchases or trips, **Deactivate**
 them yourself when you replace them. Finance leaves all existing expenses
 as they are. Active estimates still count.
@@ -239,11 +243,15 @@ estimates. The quantity starts at 1 for both
 new and existing purchases. Two phones at 720 € each, replaced every
 three years, add 40 € a month.
 Choose 1 to 10 years, 15, 20 or 25 years. Existing 6- and 18-month
-intervals stay in place until you change them. Use the up and down
-arrows to reorder purchases within a category. Finance saves the order immediately.
+intervals stay in place until you change them.
 In retirement, keep the same interval, change it or stop replacing it.
 An essential phone counts towards basic living costs and Lean FI.
 There is no purchase history.
+
+When a category has at least two purchases, choose **Arrange** and drag
+an item by its handle within that category. You can also select the item
+and then select the row where you want it. Each move saves immediately.
+Choose **Done** to return to the full list.
 
 ![Purchases grouped by category with monthly subtotals](docs/purchases.png)
 

@@ -3658,14 +3658,17 @@ test("purchase groups use monthly replacement costs and keep the saved order wit
   assert.deepEqual(F.purchasesByCategory([], false), []);
 });
 
-test("moving a purchase swaps neighbors within its category, even when saved rows are interleaved", () => {
+test("dropping a purchase shifts the intervening items in its category and leaves other categories in place", () => {
   const sofa = { ...phone, id: "s", category: "Furniture & Home", name: "Sofa" };
   const laptop = { ...phone, id: "l", name: "Laptop", quantity: 2 };
-  const s = store({ purchases: [phone, sofa, laptop] });
-  const moved = F.movePurchase(s, 0, 2);
-  assert.deepEqual(F.parseStore(moved).store.purchases, [laptop, sofa, phone]);
-  assert.deepEqual(F.purchasesByCategory(moved.purchases, false)[0].items, [laptop, phone]);
-  assert.deepEqual(F.movePurchase(moved, 2, 0), s);
+  const tablet = { ...phone, id: "t", name: "Tablet" };
+  const s = store({ purchases: [phone, sofa, laptop, tablet] });
+  const moved = F.movePurchase(s, 0, 3);
+  assert.deepEqual(F.parseStore(moved).store.purchases, [laptop, sofa, tablet, phone]);
+  assert.deepEqual(F.purchasesByCategory(moved.purchases, false)[0].items, [laptop, tablet, phone]);
+  assert.deepEqual(F.movePurchase(moved, 3, 0), s);
+  assert.deepEqual(F.movePurchase(s, 3, 2).purchases, [phone, sofa, tablet, laptop]);
+  assert.equal(F.movePurchase(s, 2, 2), s);
   assert.equal(F.movePurchase(s, 0, 1), s);
 });
 

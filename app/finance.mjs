@@ -2944,13 +2944,19 @@ function pensionError(item) {
   return null;
 }
 
-// Neighbors in a category can have other categories between them in the file.
+// Insert at the target position within the category. Its rows can be
+// interleaved with other categories in the saved list.
 export function movePurchase(store, from, to) {
-  if (from === to || !store.purchases[from] || !store.purchases[to]) return store;
-  if (store.purchases[from].category !== store.purchases[to].category) return store;
-  const purchases = [...store.purchases];
-  [purchases[from], purchases[to]] = [purchases[to], purchases[from]];
-  return { ...store, purchases };
+  const { purchases } = store;
+  const item = purchases[from];
+  if (!item || from === to || item.category !== purchases[to]?.category) return store;
+  const sameCategory = (other) => other.category === item.category;
+  const group = purchases.filter(sameCategory);
+  const target = group.indexOf(purchases[to]);
+  group.splice(group.indexOf(item), 1);
+  group.splice(target, 0, item);
+  let i = 0;
+  return { ...store, purchases: purchases.map((other) => sameCategory(other) ? group[i++] : other) };
 }
 
 export function deleteItem(store, kind, id) {

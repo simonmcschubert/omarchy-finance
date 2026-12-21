@@ -552,7 +552,7 @@ const state = {
   // edit cancelled: { category, name, values }, values being what was typed
   // in the fields of either kind, by name.
   incomeDraft: null,
-  planEdit: null, // { kind, item } for an open purchase, trip or allowance form
+  planEdit: null, // { kind, item } for an open plan form, or { kind: "arrange" }
   selectedTrip: null,
   editingEvent: null, // planned one-off being edited
   editingPayIn: null, // "now" or the id of a planned pay-in change being edited
@@ -1673,7 +1673,8 @@ function viewExpenses() {
       h("dl", { class: "estimates" },
         estimate("Basic living costs", costs.essential.monthly),
         estimate("Estimated living costs", costs.monthly),
-        estimate("If retired today", retired.monthly)),
+        estimate("If retired today", retired.monthly))),
+    card(null,
       h("nav", { class: "expense-tabs", "aria-label": "Expense planning" }, tabs.map(([key, title, paths, amount]) =>
         h("a", { href: key === "expenses" ? "#expenses" : `#expenses/${key}`, "aria-current": tab === key ? "page" : null },
           icon(paths), title, h("span", null, `${money(amount)} / mo`))))),
@@ -1696,8 +1697,8 @@ function planActions() {
     h("button", { type: "button", onclick: () => { state.planEdit = null; render(); } }, "Cancel"));
 }
 
-function planButtons(kind, item, extra = null) {
-  return h("div", { class: "form-actions" }, extra,
+function planButtons(kind, item) {
+  return h("div", { class: "form-actions" },
     h("button", { class: "link", disabled: !!state.planEdit, onclick: () => editPlan(kind, item) }, kind === "trips" ? "Edit trip" : "Edit"),
     h("button", { class: "link danger", disabled: !!state.planEdit, onclick: () => confirmDelete(`Delete ${item.name}?`, null,
       () => commit(F.deleteItem(state.store, kind, item.id), `Deleted ${item.name}.`)) }, "Delete"));
@@ -1761,27 +1762,6 @@ function purchaseForm(item) {
     planActions());
 }
 
-function purchaseMoves(items, index) {
-  if (items.length < 2) return null;
-  const item = items[index];
-  const id = (direction) => `move-${item.id}-${direction}`;
-  const button = (direction, step, path) => {
-    const target = index + step;
-    const label = `Move ${item.name} ${direction}`;
-    return h("button", { id: id(direction), type: "button", title: label, "aria-label": label,
-      disabled: !!state.planEdit || !items[target],
-      onclick: () => {
-        // Keep focus on the moved item, including at the ends of the group.
-        const next = target === 0 ? "down" : target === items.length - 1 ? "up" : direction;
-        state.focus = `#${CSS.escape(id(next))}`;
-        const { purchases } = state.store;
-        commit(F.movePurchase(state.store, purchases.indexOf(item), purchases.indexOf(items[target])));
-      } }, icon([path]));
-  };
-  return h("span", { class: "purchase-moves" },
-    button("up", -1, "M5 15l7-7 7 7"), button("down", 1, "M5 9l7 7 7-7"));
-}
-
 // Show the category and its monthly total beside the items, or above them
 // on narrow screens.
 function itemGroup(id, title, total, rows, apart = false) {
@@ -1790,24 +1770,143 @@ function itemGroup(id, title, total, rows, apart = false) {
     h("ul", { class: "item-rows", "aria-labelledby": id }, rows));
 }
 
+// Keep the row slots fixed while dragging. Only the buttons inside them
+// move, so the pointer always identifies a position in the original list.
+function purchaseArrangement(groups, retired) {
+  const { purchases } = state.store;
+  const grip = ["M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"];
+  let selected = null;
+  let drag = null;
+
+  function move(item, target) {
+    const next = F.movePurchase(state.store, purchases.indexOf(item), purchases.indexOf(target));
+    if (next === state.store) return;
+    state.focus = `#move-${CSS.escape(item.id)}`;
+    commit(next);
+  }
+
+  // Two clicks, taps or keyboard activations offer the same move without dragging.
+  function select(button, item) {
+    const previous = selected;
+    previous?.button.setAttribute("aria-pressed", "false");
+    selected = null;
+    if (!item || previous?.item === item) return;
+    if (previous?.item.category === item.category) return move(previous.item, item);
+    selected = { button, item };
+    button.setAttribute("aria-pressed", "true");
+  }
+
+  function positionAt(x, y) {
+    return drag.rows.indexOf(document.elementFromPoint(x, y)?.closest("li"));
+  }
+
+  function preview() {
+    if (!drag?.button.isConnected) return;
+    const { button, rows, from, x, y, offset } = drag;
+    const to = positionAt(x, y);
+    const rect = rows[from].getBoundingClientRect();
+    rows.forEach((row, i) => {
+      let shift = 0;
+      if (to >= 0) {
+        if (i === from) shift = y - rect.top - offset;
+        else if (i > from && i <= to) shift = -rect.height;
+        else if (i < from && i >= to) shift = rect.height;
+      }
+      row.firstElementChild.style.transform = `translateY(${shift}px)`;
+    });
+    // Let long categories scroll past the sticky navigation while dragging.
+    const top = document.querySelector(".top").getBoundingClientRect().bottom;
+    const list = button.closest("ul").getBoundingClientRect();
+    if (y < top + 32 && list.top < top) window.scrollBy(0, -8);
+    else if (y > innerHeight - 32 && list.bottom > innerHeight) window.scrollBy(0, 8);
+    else return;
+    drag.frame = requestAnimationFrame(preview);
+  }
+
+  function cancel(event) {
+    if (!drag || (event && event.pointerId !== drag.pointer)) return;
+    cancelAnimationFrame(drag.frame);
+    drag.button.classList.remove("dragging");
+    drag.button.closest("ul").classList.remove("reordering");
+    for (const row of drag.rows) row.firstElementChild.style.transform = "";
+    drag = null;
+  }
+
+  function start(event, items, from) {
+    const button = event.currentTarget;
+    if (button.disabled || !event.isPrimary || event.button !== 0 || drag) return;
+    button.setPointerCapture(event.pointerId);
+    const rows = [...button.closest("ul").children];
+    drag = { button, items, from, rows, pointer: event.pointerId, active: false,
+      startY: event.clientY, offset: event.clientY - rows[from].getBoundingClientRect().top };
+  }
+
+  function update(event) {
+    if (drag?.pointer !== event.pointerId) return;
+    if (!drag.active) {
+      if (Math.abs(event.clientY - drag.startY) < 4) return;
+      drag.active = true;
+      select(null, null);
+      drag.button.classList.add("dragging");
+      drag.button.closest("ul").classList.add("reordering");
+    }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    cancelAnimationFrame(drag.frame);
+    preview();
+  }
+
+  function drop(event) {
+    if (drag?.pointer !== event.pointerId) return;
+    const { button, items, from, active } = drag;
+    const to = positionAt(event.clientX, event.clientY);
+    cancel();
+    if (active && to >= 0) move(items[from], items[to]);
+    else if (!active && to === from) select(button, items[from]);
+  }
+
+  const row = (item, index, items) => h("li", { class: "arrange-row" },
+    h("button", { type: "button", id: `move-${item.id}`, disabled: items.length === 1,
+      "aria-label": `Move ${item.name}`, "aria-pressed": "false",
+      onpointerdown: (event) => start(event, items, index),
+      // Pointer activations are handled on release, including taps after a drag.
+      onclick: (event) => { if (!event.detail) select(event.currentTarget, item); } },
+      items.length > 1 ? icon(grip, "grip") : null,
+      h("span", null, item.name), h("span", { class: "num" }, `${money(F.replacementCost(item, retired))} / mo`)));
+  return h("div", { class: "item-list arranging", onpointermove: update, onpointerup: drop,
+    onpointercancel: cancel, onlostpointercapture: cancel, onkeydown: (event) => {
+      if (event.key === "Escape") { cancel(); select(null, null); }
+    } },
+    groups.map((group, i) => itemGroup(`purchases-group-${i + 1}`, group.category, money(group.monthly), group.items.map(row))));
+}
+
 function purchasesCard(costs, retired) {
   const { purchases, settings } = state.store;
   const afterRetirement = thisMonth() >= F.retirementIndex(settings);
   const groups = F.purchasesByCategory(purchases, afterRetirement);
-  const row = (item, index, items) => h("li", { class: "purchase-row" },
+  const row = (item) => h("li", { class: "purchase-row" },
     h("span", null, item.name, item.essential ? h("span", { class: "badge" }, "Essential") : null),
     h("span", { class: "num" }, `${item.quantity} × ${moneyExact(item.amount)}`),
     h("span", null, h("span", { class: "narrow" }, "Every "), intervalText(item.everyMonths)),
     h("span", null, h("span", { class: "narrow" }, "In retirement · "), intervalText(item.retirementMonths)),
     h("span", { class: "num strong" }, money(F.replacementCost(item, afterRetirement)), h("span", { class: "narrow" }, " / mo")),
-    planButtons("purchases", item, purchaseMoves(items, index)));
-  const edit = state.planEdit;
+    planButtons("purchases", item));
+  const arranging = state.planEdit?.kind === "arrange";
+  const edit = state.planEdit?.kind === "purchases" ? state.planEdit : null;
+  const canArrange = groups.some((group) => group.items.length > 1);
   return card(null,
     h("div", { class: "card-head" }, h("h2", null, "Purchases"),
-      edit ? null : h("button", { class: "primary", onclick: () => editPlan("purchases") }, "+ Add purchase")),
-    h("p", null, "Spread the total price over the months between replacements."),
+      edit ? null : h("div", { class: "form-actions" },
+        canArrange ? h("button", { id: "arrange-purchases", class: arranging ? "primary" : null, onclick: () => {
+          state.planEdit = arranging ? null : { kind: "arrange" };
+          state.focus = "#arrange-purchases";
+          render();
+        } }, arranging ? "Done" : "Arrange") : null,
+        arranging ? null : h("button", { class: "primary", onclick: () => editPlan("purchases") }, "+ Add purchase"))),
+    h("p", null, arranging ? "Drag within a category or select an item and then its new position. Each move saves automatically."
+      : "Spread the total price over the months between replacements."),
     edit ? purchaseForm(edit.item) : null,
-    groups.length ? h("div", { class: "item-list purchases" },
+    arranging ? purchaseArrangement(groups, afterRetirement) : groups.length ? h("div", { class: "item-list purchases" },
       h("div", { class: "purchase-head" }, ["Category", "Item", "Qty × unit price", "Replace every", "In retirement", "Per month"].map((label) => h("span", null, label))),
       groups.map((group, i) => itemGroup(`purchases-group-${i + 1}`, group.category, money(group.monthly), group.items.map(row)))) : null,
     h("div", { class: "plan-total" }, `Now ${money(costs.purchases)} / mo`, h("span", null, `In retirement ${money(retired.purchases)} / mo`)));
