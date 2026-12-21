@@ -1019,8 +1019,8 @@ function monthlyCosts(store, items, retired, essential) {
 // Returns {
 //   expenses: { now, later, ended, inactive: the expenses by where they
 //     stand (statusIn), in the store's order; monthly: those that count,
-//     without the buffer; buffer; total: with it; essential: { monthly,
-//     total } for the essential ones },
+//     without the buffer; buffer; total: with it; essential: { regular
+//     (minimum living costs), monthly (basic living costs), total (with buffer) } },
 //   income: { now, later, ended, inactive (always empty), monthly },
 //   need: what the portfolio pays when retired then: the total less the
 //     income, never below 0,
@@ -1039,7 +1039,8 @@ export function budget(store, index, retirement = retirementIndex(store.settings
   const essential = monthlyCosts(store, expenses.now, index >= retirement, true);
   const incomeMonthly = sum(income.now.map(monthlyAmount));
   return {
-    expenses: { ...expenses, ...costs, essential: { monthly: essential.monthly, total: essential.total } },
+    expenses: { ...expenses, ...costs,
+      essential: { regular: essential.regular, monthly: essential.monthly, total: essential.total } },
     income: { ...income, monthly: incomeMonthly },
     need: Math.max(0, costs.total - incomeMonthly),
     essentialNeed: Math.max(0, essential.total - incomeMonthly),

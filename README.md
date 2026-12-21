@@ -215,12 +215,15 @@ turns the lock off until `setup` runs again.
 
 ### Expenses and income
 
-**Expenses** shows three monthly estimates before the safety buffer.
+**Expenses** shows four monthly estimates before the safety buffer.
 They come from your entries. Finance never infers spending from changes
 in your accounts.
 
-- **Basic living costs** include regular expenses and purchases marked
-  Essential.
+- **Minimum living costs** include only regular expenses marked Essential
+  that count this month. This short-term estimate assumes you can postpone
+  purchases and skip trips.
+- **Basic living costs** add the monthly cost of replacing essential
+  purchases. Lean FI and emergency fund coverage include these replacements.
 - **Estimated living costs** include all regular expenses that count this
   month, planned purchases and one twelfth of the annual trip allowance.
 - **If retired today** uses the payments, replacement intervals and trip
@@ -409,7 +412,7 @@ purchase as Essential to see how many months you have covered.
 | Number | How it is calculated |
 | --- | --- |
 | Monthly income | Sum of the income that counts this month, each divided by its months (a yearly bonus counts one twelfth) |
-| Estimated living costs | This month’s regular expenses, purchases and trip allowance before buffer. The detail shows basic costs and the estimate if retired today |
+| Estimated living costs | This month’s regular expenses, purchases and trip allowance before buffer. The detail shows minimum and basic costs and the estimate if retired today |
 | Investment rate | What you pay in now ÷ monthly income: the average monthly pay-in over the last 12 months (one-offs left out), your own amount from Settings, or a planned change that has started |
 | Portfolio | Sum of the invested accounts in the latest month, and its change since the month before |
 | Gains, last 12 months | Change in portfolio value over the last 12 months minus what went in, and how much that was: the pay-ins and one-offs, and what an account held in its first month. The returns are in their own card |
