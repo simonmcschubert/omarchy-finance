@@ -1523,6 +1523,79 @@ test("money-weighted returns capture a total loss when no money was withdrawn", 
   close(F.moneyWeighted([opening, { ...empty, invested: 0 }]), 0, "withdrawn rather than lost");
 });
 
+test("total return keeps the original amount invested after withdrawals", () => {
+  const s = store({
+    accounts: [{ id: "a", name: "A" }],
+    records: [
+      { month: "2025-01", account: "a", value: 1000 * EUR, payIn: 1000 * EUR },
+      { month: "2025-07", account: "a", value: 500 * EUR, payIn: -600 * EUR },
+      { month: "2026-01", account: "a", value: 500 * EUR, payIn: 0 },
+    ],
+  });
+  const result = F.returnSummary(F.portfolioSeries(s));
+  assert.equal(result.paid, 1000 * EUR);
+  assert.equal(result.withdrawn, 600 * EUR);
+  assert.equal(result.profit, 100 * EUR);
+  assert.equal(result.total, 0.1);
+  close(1000 * (1 + result.annual) - 600 * (1 + result.annual) ** (6.5 / 12), 500, "mid-month withdrawal");
+});
+
+test("gross payments stay separate across accounts, one-offs and opening balances", () => {
+  const s = store({
+    accounts: [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }],
+    records: [
+      { month: "2025-01", account: "a", value: 1000, payIn: 0 },
+      { month: "2025-01", account: "b", value: 2000, payIn: 0 },
+      { month: "2025-02", account: "a", value: 1900, payIn: 1000, oneOff: -200 },
+      { month: "2025-02", account: "b", value: 1100, payIn: -1500, oneOff: 500 },
+      { month: "2025-02", account: "c", value: 500, payIn: 600, oneOff: -100 },
+    ],
+  });
+  const result = F.returnSummary(F.portfolioSeries(s));
+  assert.equal(result.paid, 5000);
+  assert.equal(result.withdrawn, 1700);
+  assert.equal(result.profit, 200);
+  assert.equal(result.total, 0.04);
+  assert.equal(result.annual, null, "one month is not a year");
+  assert.equal(F.returnSummary(F.accountSeries(s, "a")).total, 100 / 2000);
+  assert.equal(F.returnSummary(F.accountSeries(s, "b")).total, 100 / 2500);
+  assert.equal(F.returnSummary(F.accountSeries(s, "c")).total, null, "only an opening value");
+});
+
+test("return periods use the opening balance and only later payments", () => {
+  const s = store({
+    accounts: [{ id: "a", name: "A" }],
+    records: [
+      { month: "2022-11", account: "a", value: 20000, payIn: 0 },
+      { month: "2023-11", account: "a", value: 16000, payIn: -5000 },
+      { month: "2025-11", account: "a", value: 10000, payIn: 0, oneOff: -4000 },
+      { month: "2026-11", account: "a", value: 9000, payIn: 0 },
+    ],
+  });
+  const series = F.portfolioSeries(s);
+  const year = F.returnSummary(series, 12);
+  assert.equal(year.paid, 10000);
+  assert.equal(year.withdrawn, 0);
+  assert.equal(year.profit, -1000);
+  assert.equal(year.total, -0.1);
+  close(year.annual, -0.1, "one year");
+  const three = F.returnSummary(series, 36);
+  assert.equal(three.paid, 16000);
+  assert.equal(three.withdrawn, 4000);
+  assert.equal(three.total, -3000 / 16000);
+  close(16000 * (1 + three.annual) ** 3 - 4000 * (1 + three.annual) ** (12.5 / 12), 9000, "annual over three years");
+  assert.equal(F.returnSummary(series).total, -2000 / 20000);
+});
+
+test("returns distinguish an empty account from a total loss", () => {
+  const empty = Array.from({ length: 13 }, (_, i) => ({ month: F.addMonths("2025-01", i), value: 0, invested: 0 }));
+  assert.equal(F.returnSummary(empty).total, null);
+  assert.equal(F.returnSummary(empty).annual, null);
+  const loss = F.returnSummary(empty.map((row, i) => ({ ...row, invested: 100, value: i ? 0 : 100 })));
+  assert.equal(loss.total, -1);
+  assert.equal(loss.annual, -1);
+});
+
 test("accountSeries: one account's values, pay-ins and one-offs", () => {
   let s = F.emptyStore();
   s = F.saveAccount(s, null, "A").store;

@@ -931,7 +931,8 @@ function sum(values) {
 // for the average pay-in. invested is the running total of what went into
 // the accounts: each account's value in its first month (what it held when
 // tracking began), then its pay-ins and one-offs. value - invested is the
-// gain since tracking began.
+// gain since tracking began. Keep gross withdrawals when present so
+// simultaneous payments in and out can be distinguished for total return.
 // Only invested accounts count; see netWorthSeries for all of them.
 export function portfolioSeries(store) {
   const portfolio = new Set(store.accounts.filter((a) => (a.kind ?? "invested") === "invested").map((a) => a.id));
@@ -952,18 +953,25 @@ export function portfolioSeries(store) {
   for (let index = first; index <= last; index++) {
     let payIn = 0;
     let deposits = 0;
+    let withdrawn = 0;
     let oneOff = 0;
     const before = invested;
     for (const record of byMonth.get(index) ?? []) {
       // The first value already holds that month's pay-in.
-      if (latest.has(record.account) && record.payIn > 0) deposits += record.payIn;
-      invested += latest.has(record.account) ? record.payIn + (record.oneOff ?? 0) : record.value;
+      if (latest.has(record.account)) {
+        deposits += Math.max(0, record.payIn);
+        withdrawn += Math.max(0, -record.payIn) + Math.max(0, -(record.oneOff ?? 0));
+        invested += record.payIn + (record.oneOff ?? 0);
+      } else {
+        invested += record.value;
+      }
       latest.set(record.account, record.value);
       payIn += record.payIn;
       oneOff += record.oneOff ?? 0;
     }
     const month = monthFromIndex(index);
     const row = { month, value: sum([...latest.values()]), payIn, oneOff, invested };
+    if (withdrawn) row.withdrawn = withdrawn;
     if (deposits > 0 && store.payInSchedules?.length) {
       // Entered totals are for the month they arrived. Include any date
       // carried over from last month, without inventing a second deposit.
@@ -1247,6 +1255,23 @@ export function returnsOf(series) {
     five: timeWeighted(returns, 60, { annual: true }),
     all: timeWeighted(returns, null, { annual: true }),
     moneyWeighted: moneyWeighted(series),
+  };
+}
+
+// Dashboard returns for a non-empty portfolioSeries or accountSeries.
+// An N-month window needs N+1 balances. The first already includes that
+// month's payments. Withdrawals reduce net invested, never gross paid in.
+export function returnSummary(series, months = null) {
+  const period = months === null ? series : series.slice(-months - 1);
+  const first = period[0];
+  const last = period.at(-1);
+  const withdrawn = sum(period.slice(1).map((row) => row.withdrawn ?? 0));
+  const paid = first.value + (last.invested - first.invested) + withdrawn;
+  const profit = last.value + withdrawn - paid;
+  return {
+    since: first.month, value: last.value, paid, withdrawn, profit,
+    total: period.length > 1 && paid > 0 ? profit / paid : null,
+    annual: period.length > 12 ? moneyWeighted(period) : null,
   };
 }
 

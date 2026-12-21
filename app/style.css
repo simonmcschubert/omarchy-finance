@@ -700,6 +700,131 @@ main > div {
   background: var(--sunken);
 }
 
+/* ---- dashboard returns */
+
+.returns .seg {
+  font-size: 12px;
+  padding: 5px 10px;
+}
+
+.returns .seg:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+
+.returns .tile-detail,
+.returns thead th,
+.returns th .sub {
+  color: color-mix(in srgb, var(--fg) 75%, var(--fg-muted));
+}
+
+.return-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 18px 0;
+  overflow-wrap: anywhere;
+}
+
+.return-metrics > div + div {
+  border-left: 1px solid var(--border);
+  padding-left: min(3vw, 36px);
+}
+
+.return-metrics dd {
+  margin: 4px 0 0;
+}
+
+.returns .positive {
+  color: var(--good-text);
+}
+
+.returns .negative {
+  color: var(--bad-text);
+}
+
+.return-bar {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.return-bar .split {
+  height: 10px;
+  margin: 8px 0;
+}
+
+.return-bar .positive {
+  background: var(--good);
+}
+
+.return-bar .negative {
+  background: var(--bad);
+}
+
+.return-bar .bar-text {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.return-bar .bar-text:last-child {
+  font-size: 12px;
+}
+
+.return-bar .swatch {
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.returns .table-wrap {
+  margin-top: 18px;
+}
+
+.returns tr > :first-child {
+  padding-left: 0;
+}
+
+.returns tr > :last-child {
+  padding-right: 0;
+}
+
+@media (max-width: 720px) {
+  .returns .card-head {
+    gap: 6px;
+  }
+
+  .return-metrics {
+    display: block;
+    margin: 6px 0;
+  }
+
+  .return-metrics > div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    padding: 10px 0;
+  }
+
+  .return-metrics > div + div {
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding-left: 0;
+  }
+
+  .return-metrics .tile-value {
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+    font-size: 20px;
+  }
+
+  .returns tr > :nth-child(2),
+  .returns tr > :nth-child(3) {
+    display: none;
+  }
+
+  .returns th, .returns td {
+    font-size: 12px;
+    padding: 6px 4px;
+  }
+}
+
 /* ---- chart */
 
 .legend {
