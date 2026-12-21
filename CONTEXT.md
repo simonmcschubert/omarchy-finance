@@ -74,6 +74,13 @@ calling it the emergency fund.
 **average pay-in** covers the last 12 months, or fewer with a shorter
 history. A negative average is a _withdrawal_.
 
+**Pay-in schedule** (`payInSchedules`) records one or two days per month
+from an effective month. A missing day becomes the last calendar day,
+then payments roll forward to the next TARGET business day. The forecast
+splits the planned amount equally. Returns split the amount received over
+that month's arrival dates. Without dates the forecast uses month end
+and returns use mid-month.
+
 **Future pay-in** (`futurePayIn`): what is paid in a month from now on
 (_Now_ in Settings). It is the average pay-in, or an amount of your own.
 
@@ -93,7 +100,8 @@ same amount of money, also with rising pay-ins.
 
 **One-off**: money paid in or out once, such as an inheritance or a house
 deposit. It is either recorded with a month's values or planned for a
-coming month. One-offs count as paid in, but never for the average pay-in.
+specific date. Earlier plans with only a month keep their month-end timing.
+One-offs count as paid in, but never for the average pay-in.
 
 **Emergency fund**: the emergency-fund accounts, in months of expenses.
 Cash accounts are not part of it. Files from before version 16 had no

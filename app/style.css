@@ -2610,12 +2610,21 @@ h3.plan-title {
 }
 
 /* What the Coast plan pays in after Coast FI, under the pay-ins. */
+.schedule-form,
 .coast-form {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   align-items: end;
   margin-top: 16px;
+}
+
+.schedule-form input {
+  width: 7em;
+}
+
+.schedule-form [hidden] {
+  display: none;
 }
 
 .coast-form input {
@@ -2645,6 +2654,14 @@ h3.plan-title {
 @media (max-width: 720px) {
   .event-form {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .events :is(th, td) {
+    padding-inline: 4px;
+  }
+
+  .events td.actions {
+    white-space: normal;
   }
 }
 
