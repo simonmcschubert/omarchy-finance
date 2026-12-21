@@ -152,11 +152,11 @@ Finance window's browser profile. The data file stays.
   - Emergency fund (default 6): how many months of essential costs to keep
     in emergency-fund accounts. Set 0 for no target.
   - Planned one-offs use a full date. See [Forecast](#forecast).
-  - Categories, one list for expenses and one for income. A new data file
-    starts with a few common ones. Renaming a category renames it on every
-    expense or income that has it; deleting one leaves them without a
-    category. State pension, an income category, is built in: it can't be
-    renamed or deleted (see [Expenses and income](#expenses-and-income)).
+  - Expenses, income and purchases each have their own category list.
+    Renaming a category updates every item that uses it. Deleting a
+    category leaves expenses and income uncategorized and moves purchases
+    to **Other**. Built-in categories such as **State pension** and
+    **Other** cannot be renamed or deleted.
   - Accounts, each with what it holds; see
     [Portfolio, net worth and returns](#portfolio-net-worth-and-returns).
     Deleting one deletes its monthly values too.
@@ -230,8 +230,16 @@ If you already have flat estimates for purchases or trips, **Deactivate**
 them yourself when you replace them. Finance leaves all existing expenses
 as they are. Active estimates still count.
 
-On the **Purchases** tab, enter a price and how often you expect to
-replace the item. A 720 € phone every three years adds 20 € a month.
+On the **Purchases** tab, choose a category and enter the quantity, the
+price of one item and how often you expect to replace it. New purchases
+and those saved before categories were added start in **Other**.
+The category is independent of **Essential** and has no effect on
+estimates or the order of the list. The quantity starts at 1 for both
+new and existing purchases. Two phones at 720 € each, replaced every
+three years, add 40 € a month.
+Choose 1 to 10 years, 15, 20 or 25 years. Existing 6- and 18-month
+intervals stay in place until you change them. Use the up and down
+arrows to reorder purchases. Finance saves the order immediately.
 In retirement, keep the same interval, change it or stop replacing it.
 An essential phone counts towards basic living costs and Lean FI.
 There is no purchase history.
@@ -246,9 +254,10 @@ and other items. Each year shows spent and planned amounts separately.
 
 ![Trips by year and an itemized trip below the annual allowance](docs/trips.png)
 
-The **Expenses** tab keeps the regular payments. Each expense and income
-has a name, a category, an amount, and how often it
-is paid, in months (1 monthly, 3 quarterly, 12 yearly, 24 every two years,
+On the **Expenses** tab, choose **+ Add expense** to enter a regular
+payment or **Edit** to change one. Each expense and income has a name,
+a category, an amount, and how often it is paid, in months
+(1 monthly, 3 quarterly, 12 yearly, 24 every two years,
 or any other number up to 120). Enter income after tax. Only current
 amounts: when the rent goes up, edit it and the numbers change.
 

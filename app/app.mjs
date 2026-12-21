@@ -142,8 +142,9 @@ function windowText(item) {
 }
 
 const KINDS = {
-  expenses: { title: "Expenses", one: "expense", noun: "Regular expenses" },
-  income: { title: "Income", one: "income", noun: "Net income" },
+  expenses: { title: "Expenses", add: "Add an expense", category: "New expense category" },
+  income: { title: "Income", add: "Add income", category: "New income category" },
+  purchases: { title: "Purchases", category: "New purchase category" },
 };
 
 // What an account holds, in words: in the order of F.ACCOUNT_KINDS.
@@ -545,7 +546,7 @@ const state = {
   blocked: null, // why nothing can be saved, e.g. an unreadable data file
   notice: null, // { kind: "error" | "info", text, retry }; retry: goes once the server answers
   view: "dashboard",
-  editing: { expenses: null, income: null }, // item id being edited
+  editing: { expenses: null, income: null }, // item id, or "" for a new expense
   // The Income form once a category is picked that changes its fields
   // (State pension, or another after it), until the income is saved or the
   // edit cancelled: { category, name, values }, values being what was typed
@@ -555,7 +556,7 @@ const state = {
   selectedTrip: null,
   editingEvent: null, // planned one-off being edited
   editingPayIn: null, // "now" or the id of a planned pay-in change being edited
-  renaming: null, // { list: "accounts" | "expenses" | "income", key: account id or category name }
+  renaming: null, // { list: "accounts" or category kind, key: account id or category name }
   month: null,
   importText: "",
   importPlan: null,
@@ -872,6 +873,7 @@ addEventListener("beforeunload", (event) => {
 });
 addEventListener("hashchange", () => {
   state.view = viewFromHash();
+  state.editing.expenses = null;
   state.planEdit = null;
   state.notice = null;
   state.renaming = null;
@@ -1674,11 +1676,7 @@ function viewExpenses() {
         estimate("If retired today", retired.monthly)),
       h("nav", { class: "expense-tabs", "aria-label": "Expense planning" }, tabs.map(([key, title, paths, amount]) =>
         h("a", { href: key === "expenses" ? "#expenses" : `#expenses/${key}`, "aria-current": tab === key ? "page" : null },
-          icon(paths), title, h("span", null, `${money(amount)} / mo`)))),
-      h("details", { class: "cost-details" }, h("summary", null, "Buffer and Lean FI"),
-        h("p", null, `The ${percentUnit.format(store.settings.bufferPercent)} buffer applies only to regular expenses. It adds ${money(costs.buffer)} this month for a total of ${money(costs.total)} (${money(costs.total * 12)} a year).`),
-        h("p", null, `Basic living costs include essential expenses and purchases. With the buffer on regular essentials, one month of emergency savings is ${money(costs.essential.total)}.`),
-        h("p", null, `If you retired today, FI would count ${money(retired.total)} a month with buffer. Lean FI counts only essentials, ${money(retired.essential.total)} with buffer. Income that continues in retirement reduces what the portfolio pays.`))),
+          icon(paths), title, h("span", null, `${money(amount)} / mo`))))),
     tab === "purchases" ? purchasesCard(costs, retired) : tab === "trips" ? tripsView(retired) : viewItems("expenses", current));
 }
 
@@ -1698,8 +1696,8 @@ function planActions() {
     h("button", { type: "button", onclick: () => { state.planEdit = null; render(); } }, "Cancel"));
 }
 
-function planButtons(kind, item) {
-  return h("div", { class: "form-actions" },
+function planButtons(kind, item, extra = null) {
+  return h("div", { class: "form-actions" }, extra,
     h("button", { class: "link", disabled: !!state.planEdit, onclick: () => editPlan(kind, item) }, kind === "trips" ? "Edit trip" : "Edit"),
     h("button", { class: "link danger", disabled: !!state.planEdit, onclick: () => confirmDelete(`Delete ${item.name}?`, null,
       () => commit(F.deleteItem(state.store, kind, item.id), `Deleted ${item.name}.`)) }, "Delete"));
@@ -1719,10 +1717,21 @@ function savePlanItem(kind, item) {
 const intervalText = (months) => months === null ? "Same" : months === 0 ? "Stop"
   : months === 12 ? "1 year" : months % 12 === 0 ? `${months / 12} years` : monthsText(months);
 
+function categoryField(kind, value, onchange = null) {
+  const categories = state.store.categories[kind];
+  return h("div", { class: "field" },
+    h("span", { class: "field-label" }, h("label", { for: "item-category" }, "Category"),
+      h("a", { class: "label-link", href: "#settings" }, categories.length ? "Edit" : "Add categories")),
+    h("select", { id: "item-category", name: "category", value, onchange },
+      kind === "purchases" ? null : h("option", { value: "" }, "No category"),
+      categories.map((c) => h("option", { value: c }, c))));
+}
+
 function purchaseForm(item) {
   const interval = (name, value, retirement = false) => {
-    const choices = [6, 12, 18, 24, 36, 48, 60, 72, 84, 96, 108, 120];
+    const choices = [...F.REPLACEMENT_MONTHS];
     if (retirement) choices.unshift(null, 0);
+    // Keep an old interval selected until the user changes it.
     if (!choices.includes(value)) choices.push(value);
     return h("select", { name, value: value ?? "" },
       choices.map((months) => h("option", { value: months ?? "" }, intervalText(months))));
@@ -1732,19 +1741,43 @@ function purchaseForm(item) {
     const form = event.currentTarget;
     const data = new FormData(form);
     const name = data.get("name").trim();
+    const quantity = Number(data.get("quantity"));
     const price = F.parseMoney(data.get("amount"));
     if (!name) return showError(form, "Enter an item name.");
-    if (!price.ok || price.cents <= 0) return showError(form, "Enter a price above zero.");
-    savePlanItem("purchases", { id: item?.id ?? F.newId(), name, amount: price.cents, everyMonths: Number(data.get("everyMonths")),
+    if (!price.ok) return showError(form, `Unit price: ${price.error}.`);
+    const error = F.purchaseCostError(price.cents, quantity);
+    if (error) return showError(form, `${error}.`);
+    savePlanItem("purchases", { id: item?.id ?? F.newId(), name, category: data.get("category"), quantity, amount: price.cents, everyMonths: Number(data.get("everyMonths")),
       retirementMonths: data.get("retirementMonths") === "" ? null : Number(data.get("retirementMonths")), essential: data.has("essential") });
   } },
     field("Item", h("input", { name: "name", required: true, autocomplete: "off", value: item?.name ?? "", placeholder: "Laptop" })),
-    field("Price", planAmount("amount", item?.amount)),
+    categoryField("purchases", item?.category ?? F.OTHER_PURCHASES),
+    field("Quantity", h("input", { name: "quantity", type: "number", inputmode: "numeric", min: 1, step: 1, required: true, value: item?.quantity ?? 1 })),
+    field("Unit price", planAmount("amount", item?.amount)),
     field("Replace every", interval("everyMonths", item?.everyMonths ?? 36)),
     field("In retirement", interval("retirementMonths", item?.retirementMonths ?? null, true)),
     h("div", { class: "check-row" }, h("label", { class: "check" },
       h("input", { type: "checkbox", name: "essential", checked: item?.essential }), "Essential")),
     planActions());
+}
+
+function purchaseMoves(item, index) {
+  const { purchases } = state.store;
+  if (purchases.length < 2) return null;
+  const button = (direction, step, path) => {
+    const target = index + step;
+    const label = `Move ${item.name} ${direction}`;
+    return h("button", { id: `move-${index}-${direction}`, type: "button", title: label, "aria-label": label,
+      disabled: !!state.planEdit || !purchases[target],
+      onclick: () => {
+        // Keep focus on the moved item, including at the ends of the list.
+        const next = target === 0 ? "down" : target === purchases.length - 1 ? "up" : direction;
+        state.focus = `#move-${target}-${next}`;
+        commit(F.movePurchase(state.store, index, target));
+      } }, icon([path]));
+  };
+  return h("span", { class: "purchase-moves" },
+    button("up", -1, "M5 15l7-7 7 7"), button("down", 1, "M5 9l7 7 7-7"));
 }
 
 function purchasesCard(costs, retired) {
@@ -1754,17 +1787,18 @@ function purchasesCard(costs, retired) {
   return card(null,
     h("div", { class: "card-head" }, h("h2", null, "Purchases"),
       edit ? null : h("button", { class: "primary", onclick: () => editPlan("purchases") }, "+ Add purchase")),
-    h("p", null, "Spread each price over the months between replacements."),
+    h("p", null, "Spread the total price over the months between replacements."),
     edit ? purchaseForm(edit.item) : null,
     purchases.length ? h("div", { class: "purchases" },
-      h("div", { class: "purchase-row purchase-head" }, ["Item", "Price", "Replace every", "In retirement", "Per month"].map((label) => h("span", null, label))),
-      purchases.map((item) => h("div", { class: "purchase-row" },
-        h("span", null, item.name, item.essential ? h("span", { class: "badge" }, "Essential") : null),
-        h("span", { class: "num" }, moneyExact(item.amount)),
+      h("div", { class: "purchase-row purchase-head" }, ["Item", "Qty × unit price", "Replace every", "In retirement", "Per month"].map((label) => h("span", null, label))),
+      purchases.map((item, index) => h("div", { class: "purchase-row" },
+        h("span", null, item.name, item.essential ? h("span", { class: "badge" }, "Essential") : null,
+          h("span", { class: "sub" }, item.category)),
+        h("span", { class: "num" }, `${item.quantity} × ${moneyExact(item.amount)}`),
         h("span", null, h("span", { class: "narrow" }, "Every "), intervalText(item.everyMonths)),
         h("span", null, h("span", { class: "narrow" }, "In retirement · "), intervalText(item.retirementMonths)),
         h("span", { class: "num strong" }, money(F.replacementCost(item, afterRetirement)), h("span", { class: "narrow" }, " / mo")),
-        planButtons("purchases", item)))) : null,
+        planButtons("purchases", item, purchaseMoves(item, index))))) : null,
     h("div", { class: "plan-total" }, `Now ${money(costs.purchases)} / mo`, h("span", null, `In retirement ${money(retired.purchases)} / mo`)));
 }
 
@@ -1915,12 +1949,12 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   // inactive expenses.
   const { now: active, later, ended, inactive } = b[kind];
   const editing = items.find((item) => item.id === state.editing[kind]) ?? null;
+  const showForm = kind === "income" || editing !== null || state.editing.expenses === "";
 
   const summary = kind === "income" ? h("dl", { class: "summary" },
     h("div", null, h("dt", null, "Net income"), h("dd", { class: "num strong" },
       `${money(b.income.monthly)} / month · ${money(b.income.monthly * 12)} / year`))) : null;
 
-  const categories = store.categories[kind];
   // A state pension is worked out from Rentenpunkte, an
   // Altersvorsorgedepot from what is paid in: with either category picked,
   // the form shows its fields in place of the amount, how often, and when
@@ -1935,7 +1969,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   // edit the one there is.
   const otherOne = special && editing?.category !== picked ? items.find((item) => item.category === picked) ?? null : null;
   const edit = (item) => {
-    state.editing[kind] = item.id;
+    state.editing[kind] = item?.id ?? "";
     if (kind === "income") state.incomeDraft = null;
     state.focus = "#item-name";
     render();
@@ -1944,6 +1978,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   const reset = () => {
     state.editing[kind] = null;
     if (kind === "income") state.incomeDraft = null;
+    else state.focus = "#add-expense";
   };
   const worked = special ? h("output", { class: "worked-out", "aria-live": "polite" }, "–") : null;
   const result = special ? h("p", { class: "pension-result", "aria-live": "polite" }) : null;
@@ -1979,7 +2014,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
       "Each plan works it out again: stopping sooner pays in for fewer years.",
     ].join(" ");
   };
-  const form = h("form", {
+  const form = showForm ? h("form", {
     class: special ? "item-form pension-form" : "item-form",
     oninput: pension ? (event) => showPension(event.currentTarget) : depot ? (event) => showDepot(event.currentTarget) : null,
     onsubmit: (event) => {
@@ -2016,7 +2051,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
       const everyMonths = Number(data.get("everyMonths"));
       let error = null;
       if (name === "") error = "Enter a name.";
-      else if (category !== "" && !categories.includes(category)) error = `Category: "${category}" no longer exists.`;
+      else if (category !== "" && !store.categories[kind].includes(category)) error = `Category: "${category}" no longer exists.`;
       else if (!amount.ok) error = `Amount: ${amount.error}.`;
       else if (amount.cents <= 0) error = "Amount: must be more than zero.";
       else if (!Number.isInteger(everyMonths) || everyMonths < 1 || everyMonths > 120) error = "Paid every: enter whole months from 1 to 120.";
@@ -2042,31 +2077,25 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
       const saved = F.saveItem(store, kind, item);
       if (!saved.ok) return showError(event.currentTarget, `${saved.error}.`);
       reset();
-      state.focus = "#item-name";
+      if (kind === "income") state.focus = "#item-name";
       commit(saved.store, editing ? `Saved ${name}.` : `Added ${name}.`);
     },
   },
     h("label", null, "Name", h("input", { id: "item-name", name: "name", required: true, autocomplete: "off", value: draft?.name ?? editing?.name ?? "", placeholder: kind === "expenses" ? "Rent" : "Salary" })),
-    h("div", { class: "field" },
-      h("span", { class: "field-label" }, h("label", { for: "item-category" }, "Category"),
-        h("a", { class: "label-link", href: "#settings" }, categories.length ? "Edit" : "Add categories")),
-      h("select", { id: "item-category", name: "category", value: picked,
-        // Into or out of State pension or Altersvorsorgedepot: the form
-        // draws its other fields.
-        onchange: kind === "income" ? (event) => {
-          const category = event.target.value;
-          if (builtIn(category) === special) return;
-          // Every field, also an age or month its start or end hides now.
-          const typed = Object.fromEntries([...event.target.form.elements].filter((control) => control.name).map((control) => [control.name, control.value]));
-          const name = String(typed.name).trim();
-          // A built-in category names an income without a name of its own.
-          const unnamed = name === "" || name === F.STATE_PENSION || name === F.DEPOT;
-          state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : name, values: { ...draft?.values, ...typed } };
-          state.focus = "#item-category";
-          render();
-        } : null },
-        h("option", { value: "" }, "No category"),
-        categories.map((c) => h("option", { value: c }, c)))),
+    // Into or out of State pension or Altersvorsorgedepot: the form
+    // draws its other fields.
+    categoryField(kind, picked, kind === "income" ? (event) => {
+      const category = event.target.value;
+      if (builtIn(category) === special) return;
+      // Every field, also an age or month its start or end hides now.
+      const typed = Object.fromEntries([...event.target.form.elements].filter((control) => control.name).map((control) => [control.name, control.value]));
+      const name = String(typed.name).trim();
+      // A built-in category names an income without a name of its own.
+      const unnamed = name === "" || name === F.STATE_PENSION || name === F.DEPOT;
+      state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : name, values: { ...draft?.values, ...typed } };
+      state.focus = "#item-category";
+      render();
+    } : null),
     special ? [
       h("div", { class: "field pension-amount" }, h("span", { class: "field-label" }, depot ? "Amount (net), working to " + store.settings.retirementAge : "Amount (net), worked out"), worked),
       h("div", { class: "pension-fields" }, pension ? pensionFields(editing) : depotFields(store, editing?.category === F.DEPOT ? editing : null)),
@@ -2078,8 +2107,8 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
     ] : regularFields(),
     h("div", { class: "form-actions" },
       h("button", { type: "submit", class: "primary" }, editing ? "Save" : "Add"),
-      editing ? h("button", { type: "button", onclick: () => { reset(); render(); } }, "Cancel") : null),
-  );
+      editing || kind === "expenses" ? h("button", { type: "button", onclick: () => { reset(); render(); } }, "Cancel") : null),
+  ) : null;
   // What was typed in these fields before the category switched them out.
   for (const [key, value] of Object.entries(draft?.values ?? {})) {
     const control = form.elements[key];
@@ -2174,20 +2203,24 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   apart("Ended", ended, "no longer counted");
   apart("Inactive", inactive, `${money(inactive.reduce((t, item) => t + F.monthlyAmount(item), 0))} excluded`);
 
+  const list = items.length ? h("div", { class: "item-list" }, groups) : null;
+  const editor = form ? [h("h3", null, editing ? `Edit ${editing.name}` : names.add), form] : null;
+  if (kind === "expenses") {
+    return h("div", { class: "stack" },
+      card(null,
+        h("div", { class: "card-head" },
+          h("h2", null, names.title, info("expenses", "Regular payments only, such as rent, insurance and subscriptions. A yearly one counts as one twelfth a month.",
+            ["Pay-ins to broker accounts go under ", h("a", { href: "#portfolio" }, "Portfolio"), ", not here."])),
+          form ? null : h("button", { id: "add-expense", type: "button", class: "primary", onclick: () => edit(null) }, "+ Add expense")),
+        editor, list),
+      healthCard());
+  }
   return h("div", { class: "stack" },
-    card([names.title, kind === "income"
-      ? info("income", "Regular income after tax, such as a salary, rent or a pension. A yearly bonus counts as one twelfth a month.",
-          `For your state pension, pick the category ${F.STATE_PENSION}: its amount is worked out from your Rentenpunkte.`,
-          `For an ${F.DEPOT}, pick that category: what it pays is worked out for each plan from what you pay in while you work, with its Zulagen.`)
-      : info("expenses", "Regular payments only, such as rent, insurance and subscriptions. A yearly one counts as one twelfth a month.",
-          ["Pay-ins to broker accounts go under ", h("a", { href: "#portfolio" }, "Portfolio"), ", not here."])],
-      summary,
-      h("h3", null, editing ? `Edit ${editing.name}` : `Add ${names.one === "income" ? "income" : "an expense"}`),
-      form),
-    items.length
-      ? card(null, h("div", { class: "item-list" }, groups))
-      : null,
-    kind === "expenses" ? healthCard() : null);
+    card([names.title, info("income", "Regular income after tax, such as a salary, rent or a pension. A yearly bonus counts as one twelfth a month.",
+      `For your state pension, pick the category ${F.STATE_PENSION}: its amount is worked out from your Rentenpunkte.`,
+      `For an ${F.DEPOT}, pick that category: what it pays is worked out for each plan from what you pay in while you work, with its Zulagen.`)],
+    summary, editor),
+    list ? card(null, list) : null);
 }
 
 // ---------------------------------------------------------------- portfolio
@@ -3447,7 +3480,7 @@ function viewSettings() {
       payInsCard(store),
       eventsCard(store),
       card("Categories",
-        h("div", { class: "columns" }, F.KINDS.map((kind) => h("div", null, h("h3", null, KINDS[kind].title), categoryList(store, kind))))),
+        h("div", { class: "columns" }, F.CATEGORY_KINDS.map((kind) => h("div", null, h("h3", null, KINDS[kind].title), categoryList(store, kind))))),
       card(["Accounts", info("accounts",
           "Invested accounts (brokers, ETF savings plans) are the portfolio: the milestones and the forecast count them alone.",
           "Cash (money you may spend, such as savings for a flat), the emergency fund (Tagesgeld you keep for emergencies), property, pension assets (Riester, Rürup, company pension: locked until retirement) and debts (what is still owed, such as a mortgage) count for the net worth.")],
@@ -3835,14 +3868,15 @@ function nameList({ list, rows, placeholder, addLabel, save, remove, control, ad
         h("button", { type: "submit", class: "primary" }, "Save"),
         h("button", { type: "button", onclick: () => { state.renaming = null; render(); } }, "Cancel")));
     }
+    // The category lists share a row in Settings, so show the count below the name.
+    const label = h("span", { class: "grow" }, row.name, control ? null : h("span", { class: "sub" }, row.detail));
     // Built in: it can't be renamed or deleted, and says why.
     if (row.fixed) {
-      return h("li", null,
-        h("span", { class: "grow" }, row.name), h("span", { class: "muted" }, row.detail),
+      return h("li", null, label,
         h("span", { class: "built-in" }, "Built in", info(row.name, ...row.fixed)));
     }
-    return h("li", null,
-      h("span", { class: "grow" }, row.name), control ? control(row) : null, h("span", { class: "muted" }, row.detail),
+    return h("li", null, label,
+      control ? [control(row), h("span", { class: "muted" }, row.detail)] : null,
       h("button", { type: "button", class: "link", "aria-label": `Rename ${row.name}`,
         onclick: () => { state.renaming = { list, key: row.key }; state.focus = `#rename-${list}`; render(); } }, "Rename"),
       h("button", { type: "button", class: "link danger", "aria-label": `Delete ${row.name}`, onclick: () => remove(row) }, "Delete"));
@@ -3899,15 +3933,19 @@ function categoryList(store, kind) {
     list: kind,
     rows: store.categories[kind].map((name) => {
       const count = F.categoryUse(store, kind, name);
-      const fixed = F.isBuiltIn(kind, name)
-        ? ["Its income is worked out from your Rentenpunkte, under Income, so it can't be renamed or deleted.", "Company and private pensions go under a category of your own."]
-        : null;
+      let fixed = null;
+      if (F.isBuiltIn(kind, name)) {
+        fixed = kind === "purchases"
+          ? ["New purchases start here. Deleting a purchase category also moves its items here."]
+          : ["Its income is worked out from your Rentenpunkte, under Income, so it can't be renamed or deleted.", "Company and private pensions go under a category of your own."];
+      }
       return { key: name, name, count, fixed, detail: count ? entries(count) : "not used" };
     }),
-    placeholder: kind === "expenses" ? "New expense category" : "New income category",
+    placeholder: KINDS[kind].category,
     addLabel: "Add",
     save: (oldName, name) => F.saveCategory(store, kind, oldName, name),
-    remove: ({ name, count }) => confirmDelete(`Delete ${name}?`, count ? `${entries(count)} will have no category.` : null, () => {
+    remove: ({ name, count }) => confirmDelete(`Delete ${name}?`, count ? (kind === "purchases"
+      ? `${entries(count)} will move to ${F.OTHER_PURCHASES}.` : `${entries(count)} will have no category.`) : null, () => {
       commit(F.deleteCategory(store, kind, name), `Deleted ${name}.`);
     }),
   });

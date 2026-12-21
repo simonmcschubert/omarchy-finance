@@ -68,12 +68,14 @@ const SETTINGS_V11 = (({ emergencyMonths, ...rest }) => rest)(SETTINGS_V12);
 // versions 10 to 13 had it, also without planned pay-in changes.
 // An empty store as version 19 had it: without the life expectancy and
 // the Altersvorsorgedepot category.
-const withoutSchedules = ({ payInSchedules, purchases, trips, tripAllowance, ...rest }) => rest;
+const oldCategories = ({ expenses, income }) => ({ expenses, income });
+const withoutSchedules = ({ payInSchedules, purchases, trips, tripAllowance, categories, ...rest }) =>
+  ({ ...rest, categories: oldCategories(categories) });
 const EMPTY_V19 = {
   ...withoutSchedules(F.emptyStore()),
   version: 19,
   settings: SETTINGS_V19,
-  categories: { ...F.emptyStore().categories, income: F.emptyStore().categories.income.filter((name) => name !== F.DEPOT) },
+  categories: { expenses: F.emptyStore().categories.expenses, income: F.emptyStore().categories.income.filter((name) => name !== F.DEPOT) },
 };
 const EMPTY_V16 = (({ flat, ...rest }) => rest)(EMPTY_V19);
 const EMPTY_V13 = (({ payInChanges, ...rest }) => rest)(EMPTY_V16);
@@ -85,7 +87,7 @@ const withV20 = (s) => ({
   payInSchedules: [],
   purchases: [], tripAllowance: { annual: 0, retirementAnnual: null }, trips: [],
   settings: { lifeExpectancy: 120, ...s.settings },
-  categories: { ...s.categories, income: [...s.categories.income, F.DEPOT].sort((a, b) => a.localeCompare(b)) },
+  categories: { ...s.categories, income: [...s.categories.income, F.DEPOT].sort((a, b) => a.localeCompare(b)), purchases: F.STARTER_CATEGORIES.purchases },
   income: s.income.map((item) => ({ ...item, depot: null })),
 });
 
@@ -95,7 +97,7 @@ function withoutLater({ events, payInChanges, payInSchedules, purchases, trips, 
   const plain = ({ from, until, ...item }) => item;
   return {
     ...s,
-    categories: { ...s.categories, income: s.categories.income.filter((name) => name !== F.STATE_PENSION && name !== F.DEPOT) },
+    categories: { expenses: s.categories.expenses, income: s.categories.income.filter((name) => name !== F.STATE_PENSION && name !== F.DEPOT) },
     settings: (({ emergencyMonths, futurePayIn, payInsRiseWithInflation, coastPayIn, lifeExpectancy, ...rest }) => rest)(s.settings),
     expenses: s.expenses.map(({ essential, ...item }) => plain(item)),
     income: s.income.map(({ pension, depot, ...item }) => plain(item)),
@@ -727,7 +729,7 @@ test("a version 1 file is upgraded: euros, and the categories its items use", ()
   const s = result.store;
   assert.equal(s.version, F.VERSION);
   assert.deepEqual(s.settings, { withdrawalRate: 3.5, bufferPercent: 5, currency: "EUR", numberFormat: "1.000.000,00", expectedReturn: 8, inflation: 3, birthYear: null, retirementAge: 67, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 });
-  assert.deepEqual(s.categories, { expenses: ["Car", "Housing"], income: [F.DEPOT, F.STATE_PENSION, "Work"] });
+  assert.deepEqual(s.categories, { expenses: ["Car", "Housing"], income: [F.DEPOT, F.STATE_PENSION, "Work"], purchases: F.STARTER_CATEGORIES.purchases });
   assert.deepEqual(s.expenses.map((e) => e.category), ["Housing", "Housing", "", "Car"]);
   assert.deepEqual(s.expenses.map((e) => e.active), [true, true, true, true], "every expense was active");
   assert.equal("active" in s.income[0], false);
@@ -1040,7 +1042,7 @@ test("a version 8 file is upgraded: expenses always count, income until retireme
     version: F.VERSION,
     settings: { ...v8.settings, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 },
     expenses: [{ ...v8.expenses[0], from: null, until: null }],
-    categories: { expenses: [], income: [F.DEPOT, F.STATE_PENSION] },
+    categories: { expenses: [], income: [F.DEPOT, F.STATE_PENSION], purchases: F.STARTER_CATEGORIES.purchases },
     income: [{ ...v8.income[0], from: null, until: { at: "retirement" }, pension: null, depot: null }],
     accounts: [],
     events: [],
@@ -1828,7 +1830,9 @@ test("a new store starts with a few categories", () => {
 });
 
 test("categories: add, rename with their items, delete", () => {
-  let s = { ...F.emptyStore(), categories: { expenses: ["Housing"], income: [F.DEPOT, F.STATE_PENSION, "Work"] } };
+  let s = F.emptyStore();
+  s.categories.expenses = ["Housing"];
+  s.categories.income = [F.DEPOT, F.STATE_PENSION, "Work"];
   s = F.saveItem(s, "expenses", { id: "e", name: "Rent", category: "Housing", amount: 100, everyMonths: 1, from: null, until: null, active: true, essential: true }).store;
   s = F.saveItem(s, "income", { id: "i", name: "Salary", category: "Work", amount: 100, everyMonths: 1, from: null, until: { at: "retirement" } }).store;
 
@@ -2810,7 +2814,7 @@ test("a version 17 file is upgraded: its flat ends no income", () => {
   const old = {
     ...withoutSchedules(s),
     settings: (({ lifeExpectancy, ...rest }) => rest)(s.settings),
-    categories: { ...s.categories, income: s.categories.income.filter((name) => name !== F.DEPOT) },
+    categories: { expenses: s.categories.expenses, income: s.categories.income.filter((name) => name !== F.DEPOT) },
   };
   const income = s.income.map(({ pension, depot, ...item }) => item);
   const v17 = { ...old, version: 17, income, flat: (({ incomeStops, ...rest }) => rest)(FLAT) };
@@ -3530,8 +3534,126 @@ test("three payment dates after rollover can still give exactly zero gain", () =
   assert.equal(F.moneyWeighted(series), 0);
 });
 
-const phone = { id: "p", name: "Phone", amount: 600 * EUR, everyMonths: 24, retirementMonths: 60, essential: true };
+const phone = { id: "p", name: "Phone", quantity: 1, category: "Electronics", amount: 600 * EUR, everyMonths: 24, retirementMonths: 60, essential: true };
 const trip = { id: "t", name: "Vienna", month: "2026-02", planned: false, transport: "Train", amount: 750 * EUR, costs: null };
+
+test("version 22 purchases keep their prices and intervals with a quantity of one", () => {
+  const { quantity, category, ...oldPhone } = phone;
+  const old = store({ version: 22, categories: oldCategories(F.STARTER_CATEGORIES), purchases: [oldPhone, { ...oldPhone, id: "b", everyMonths: 6, retirementMonths: 18 }] });
+  const expected = store({ purchases: old.purchases.map((item) => ({ ...item, quantity: 1, category: "Other" })) });
+  assert.deepEqual(F.parseStore(old).store, expected);
+  assert.ok(!("quantity" in old.purchases[0]));
+  assert.match(F.parseStore({ ...old, purchases: [phone] }).error, /unknown field "quantity"/);
+  assert.match(F.parseStore({ ...old, version: 23 }).error, /missing "quantity"/);
+});
+
+test("version 23 keeps quantities and puts existing purchases in Other without guessing from names", () => {
+  const { category, ...item } = { ...phone, quantity: 3 };
+  const old = store({ version: 23, categories: oldCategories(F.STARTER_CATEGORIES), purchases: [item] });
+  const current = store({ purchases: [{ ...item, category: "Other" }] });
+  assert.deepEqual(F.parseStore(old).store, current);
+  assert.ok(!("category" in item));
+  assert.match(F.parseStore({ ...old, purchases: [phone] }).error, /unknown field "category"/);
+  assert.match(F.parseStore({ ...old, categories: current.categories }).error, /unknown field "purchases"/);
+  assert.match(F.parseStore({ ...current, purchases: [item] }).error, /missing "category"/);
+  assert.match(F.parseStore({ ...current, purchases: [{ ...phone, category: "Unknown" }] }).error, /not in categories.purchases/);
+  assert.match(F.parseStore({ ...current, categories: { ...current.categories, purchases: [] } }).error, /missing "Other"/);
+});
+
+test("version 24 updates the saved purchase categories without changing costs or order", () => {
+  const glasses = { ...phone, id: "g", name: "Glasses", category: "Health & Personal Care", quantity: 2 };
+  const guitar = { ...phone, id: "m", name: "Guitar", category: "Sports & Hobbies", essential: false };
+  const old = store({ version: 24, purchases: [glasses, phone, guitar] });
+  old.categories.purchases = ["Appliances", "Clothing & Shoes", "Electronics", "Furniture & Home",
+    "Health & Personal Care", "Sports & Hobbies", "Transport", "Other"];
+  const updated = F.parseStore(old).store;
+  assert.deepEqual(updated, store({ purchases: [
+    { ...glasses, category: "Health" }, phone, { ...guitar, category: "Other" },
+  ] }));
+  assert.deepEqual(F.metrics(updated), F.metrics(old));
+  assert.equal(old.purchases[0].category, "Health & Personal Care");
+  assert.equal(old.purchases[2].category, "Sports & Hobbies");
+  const edited = F.deleteCategory(updated, "purchases", "Fitness");
+  assert.deepEqual(F.parseStore(edited).store, edited);
+});
+
+test("version 24 preserves custom categories and reuses matching names regardless of case", () => {
+  const old = store({ version: 24, purchases: [{ ...phone, category: "Health & Personal Care" }] });
+  old.categories.purchases = ["Cameras", "fitness", "HEALTH", "Health & Personal Care", "Travel", "Other"];
+  const updated = F.parseStore(old).store;
+  assert.deepEqual(updated.categories.purchases, ["Cameras", "fitness", "HEALTH", "Travel", "Other"]);
+  assert.equal(updated.purchases[0].category, "HEALTH");
+  assert.deepEqual(F.parseStore(updated).store, updated);
+  old.categories.purchases = ["Cameras", "Other"];
+  assert.match(F.parseStore(old).error, /not in categories.purchases/);
+});
+
+test("purchase categories can change independently of order, essentials and estimates", () => {
+  const bag = { ...phone, id: "b", name: "Backpack", category: "Clothing & Shoes", essential: false };
+  const s = store({ purchases: [phone, bag] });
+  assert.deepEqual(s.categories.purchases, ["Appliances", "Clothing & Shoes", "Electronics", "Fitness", "Furniture & Home",
+    "Health", "Transport", "Travel", "Other"]);
+  const added = F.saveCategory(s, "purchases", null, "Travel gear").store;
+  assert.equal(added.categories.purchases.at(-1), "Other");
+  assert.equal(F.saveCategory(added, "purchases", null, "travel gear").ok, false);
+  const renamed = F.saveCategory(added, "purchases", "Clothing & Shoes", "Clothing & Accessories").store;
+  assert.equal(F.categoryUse(renamed, "purchases", "Clothing & Accessories"), 1);
+  assert.equal(renamed.purchases[1].category, "Clothing & Accessories");
+  const deleted = F.deleteCategory(renamed, "purchases", "Clothing & Accessories");
+  assert.deepEqual(deleted.purchases, [phone, { ...bag, category: "Other" }]);
+  assert.equal(F.deleteCategory(deleted, "purchases", "Other"), deleted);
+  assert.equal(F.saveCategory(deleted, "purchases", "Other", "Misc").ok, false);
+  assert.deepEqual(F.parseStore(deleted).store, deleted);
+  assert.deepEqual(F.metrics(deleted), F.metrics(s));
+  assert.deepEqual(s.purchases, [phone, bag]);
+});
+
+test("purchase quantity multiplies the unit price once, including in retirement and for essentials", () => {
+  const pair = { ...phone, quantity: 2 };
+  const s = store({ purchases: [pair], accounts: [{ id: "a", kind: "emergency" }],
+    records: [{ account: "a", month: "2026-01", value: 150 * EUR }] });
+  const m = F.metrics(s, "2026-02");
+  assert.equal(m.baseExpenses, 50 * EUR);
+  assert.equal(m.budget.expenses.essential.monthly, 50 * EUR);
+  assert.equal(m.emergency.months, 3);
+  assert.equal(m.retirementExpenses, 20 * EUR);
+  assert.equal(m.fiNumber, 20 * EUR * 300);
+  assert.equal(F.fiOutlook(s, "2026-02").milestones().lean.fiNumber, m.fiNumber);
+  assert.equal(F.replacementCost({ ...pair, retirementMonths: null }, true), 50 * EUR);
+  assert.equal(F.replacementCost({ ...pair, retirementMonths: 0 }, true), 0);
+  assert.deepEqual(F.parseStore(store({ purchases: [pair] })).store.purchases, [pair]);
+  for (const quantity of [0, -1, 1.5, "2", null, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(F.parseStore(store({ purchases: [{ ...phone, quantity }] })).ok, false);
+  }
+});
+
+test("purchase intervals up to 25 years and existing short intervals survive a save", () => {
+  assert.deepEqual(F.REPLACEMENT_MONTHS.map((months) => months / 12), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25]);
+  for (const months of [180, 240, 300, 6, 18]) {
+    const item = { ...phone, everyMonths: months, retirementMonths: months };
+    const s = store({ purchases: [item] });
+    const saved = F.parseStore(JSON.parse(JSON.stringify(s)));
+    assert.deepEqual(saved.store, s, saved.error);
+    assert.equal(F.replacementCost(item, false), item.amount / months);
+    assert.equal(F.replacementCost(item, true), item.amount / months);
+  }
+  for (const key of ["everyMonths", "retirementMonths"]) {
+    assert.equal(F.parseStore(store({ purchases: [{ ...phone, [key]: 301 }] })).ok, false);
+  }
+});
+
+test("moving a purchase preserves its settings and changes only the saved order", () => {
+  const laptop = { ...phone, id: "l", name: "Laptop", quantity: 2, essential: false };
+  const sofa = { ...phone, id: "s", name: "Sofa", retirementMonths: 0 };
+  const s = store({ purchases: [phone, laptop, sofa] });
+  const moved = F.movePurchase(s, 1, 0);
+  assert.deepEqual(F.parseStore(moved).store, { ...s, purchases: [laptop, phone, sofa] });
+  assert.deepEqual(F.budget(moved, 0), F.budget(s, 0));
+  assert.deepEqual(s.purchases, [phone, laptop, sofa]);
+  assert.deepEqual(F.movePurchase(moved, 0, 1), s);
+  assert.equal(F.movePurchase(s, 0, -1), s);
+  assert.equal(F.movePurchase(s, 2, 3), s);
+});
 
 test("regular expenses alone get the buffer, including for Lean FI and emergency coverage", () => {
   const s = store({
@@ -3593,6 +3715,7 @@ test("version 21 keeps old estimates intact, invalid planning data is refused", 
   })) });
   const { purchases, trips, tripAllowance, ...old } = s;
   old.version = 21;
+  old.categories = oldCategories(s.categories);
   assert.deepEqual(F.parseStore(old).store, s);
   assert.equal(F.parseStore({ ...old, trips: [] }).ok, false);
   assert.deepEqual(F.parseStore({ ...s, purchases: [phone] }).store.purchases, [phone]);
@@ -3609,12 +3732,12 @@ test("version 21 keeps old estimates intact, invalid planning data is refused", 
 test("every forecast and spend more or less use the replacement and trip amounts for that plan's retirement", () => {
   const base = renting();
   const settings = { ...base.settings, bufferPercent: 0 };
-  // 25 + 200 while working, 10 + 300 in retirement. With no buffer
+  // Two phones cost 50 + 200 for trips while working, 20 + 300 in retirement. With no buffer
   // the same amounts as two regular payments must give the same plans.
-  const planned = { ...base, settings, purchases: [phone], tripAllowance: { annual: 240000, retirementAnnual: 360000 }, trips: [trip] };
+  const planned = { ...base, settings, purchases: [{ ...phone, quantity: 2 }], tripAllowance: { annual: 240000, retirementAnnual: 360000 }, trips: [trip] };
   const equivalent = { ...base, settings, expenses: [...base.expenses,
-    { amount: 22500, everyMonths: 1, until: { at: "retirement" } },
-    { amount: 31000, everyMonths: 1, from: { at: "retirement" } },
+    { amount: 25000, everyMonths: 1, until: { at: "retirement" } },
+    { amount: 32000, everyMonths: 1, from: { at: "retirement" } },
   ] };
   const now = "2026-11";
   const a = F.fiOutlook(planned, now);
