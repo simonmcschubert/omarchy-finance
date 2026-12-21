@@ -356,8 +356,9 @@ accounts, the net worth.
 
 **Returns**, below Portfolio history, starts on **All time**. Choose
 **1 year** or **3 years** for a period ending in the latest recorded month.
-The same period applies to the account rows. Accounts first entered later
-show their own start month.
+On **All time**, each account name includes the month of its first recorded
+balance in parentheses (MM/YYYY). For shorter periods, the date appears
+only when the account history starts partway through the period.
 
 - **Total profit** is the closing balance plus withdrawals, minus the
   starting balance and deposits. Each account starts with its first

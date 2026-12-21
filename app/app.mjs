@@ -2458,7 +2458,6 @@ function returnBar({ value, withdrawn, paid, profit }, paidLabel) {
   }
   return h("div", { class: "return-bar" },
     h("div", { class: "bar-text" }, "Portfolio value", h("strong", null, money(value))),
-    withdrawn ? h("div", { class: "bar-text" }, `Including ${money(withdrawn)} withdrawn`, h("strong", null, money(recovered))) : null,
     bar,
     h("div", { class: "bar-text" }, parts.map(([kind, label, amount]) =>
       h("span", null, h("span", { class: `swatch ${kind}` }), `${label} ${money(amount)}`))));
@@ -2471,8 +2470,10 @@ function accountReturns(rows, months, paidLabel, since) {
       [paidLabel, "Value", "Profit", "Return", "Per year"].map((label) => h("th", { scope: "col", class: "num" }, label)))),
     h("tbody", null, rows.map(({ name, series }) => {
       const r = F.returnSummary(series, months);
+      const showStart = months === null || r.since > since;
       return h("tr", null,
-        h("th", { scope: "row" }, name, r.since > since ? h("div", { class: "sub" }, `since ${monthLabel(r.since)}`) : null),
+        h("th", { scope: "row" }, name, showStart ? [" ",
+          h("time", { class: "sub", datetime: r.since, title: "First recorded balance" }, `(${F.monthToText(r.since)})`)] : null),
         h("td", { class: "num" }, money(r.paid)), h("td", { class: "num" }, money(r.value)),
         cell(r.profit, signedMoney), cell(r.total, signedPercent), cell(r.annual, signedPercent));
     }))));
