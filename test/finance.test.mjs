@@ -68,8 +68,9 @@ const SETTINGS_V11 = (({ emergencyMonths, ...rest }) => rest)(SETTINGS_V12);
 // versions 10 to 13 had it, also without planned pay-in changes.
 // An empty store as version 19 had it: without the life expectancy and
 // the Altersvorsorgedepot category.
+const withoutSchedules = ({ payInSchedules, ...rest }) => rest;
 const EMPTY_V19 = {
-  ...F.emptyStore(),
+  ...withoutSchedules(F.emptyStore()),
   version: 19,
   settings: SETTINGS_V19,
   categories: { ...F.emptyStore().categories, income: F.emptyStore().categories.income.filter((name) => name !== F.DEPOT) },
@@ -81,6 +82,7 @@ const EMPTY_V13 = (({ payInChanges, ...rest }) => rest)(EMPTY_V16);
 // expectancy of 120, the Altersvorsorgedepot category, and no depot inputs.
 const withV20 = (s) => ({
   ...s,
+  payInSchedules: [],
   settings: { lifeExpectancy: 120, ...s.settings },
   categories: { ...s.categories, income: [...s.categories.income, F.DEPOT].sort((a, b) => a.localeCompare(b)) },
   income: s.income.map((item) => ({ ...item, depot: null })),
@@ -88,7 +90,7 @@ const withV20 = (s) => ({
 
 // An upgraded store without what versions after 7 added, to compare with
 // the file it came from.
-function withoutLater({ events, payInChanges, flat, ...s }) {
+function withoutLater({ events, payInChanges, payInSchedules, flat, ...s }) {
   const plain = ({ from, until, ...item }) => item;
   return {
     ...s,
@@ -729,7 +731,7 @@ test("a version 1 file is upgraded: euros, and the categories its items use", ()
   assert.deepEqual(s.expenses.map((e) => e.active), [true, true, true, true], "every expense was active");
   assert.equal("active" in s.income[0], false);
   assert.deepEqual(s.records, v1.records.map((r) => ({ ...r, oneOff: 0 })));
-  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat"]);
+  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules"]);
   assert.equal(v1.expenses[1].category, "housing", "the parsed value is left alone");
 
   assert.match(F.parseStore({ ...v1, extra: 1 }).error, /unknown field "extra"/);
@@ -756,7 +758,7 @@ test("a version 2 file is upgraded: every expense is active", () => {
   assert.deepEqual(s.settings, { ...v2.settings, numberFormat: "1.000.000,00", expectedReturn: 8, inflation: 3, birthYear: null, retirementAge: 67, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 });
   assert.deepEqual(s.expenses, v2.expenses.map((e) => ({ ...e, active: true, essential: false, from: null, until: null })));
   assert.deepEqual(s.income, v2.income.map((i) => ({ ...i, from: null, until: { at: "retirement" }, pension: null, depot: null })));
-  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat"]);
+  assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules"]);
   assert.equal("active" in v2.expenses[0], false, "the parsed value is left alone");
   assert.equal(F.metrics(s).baseExpenses, 100 + 30 / 12);
 
@@ -1041,6 +1043,7 @@ test("a version 8 file is upgraded: expenses always count, income until retireme
     income: [{ ...v8.income[0], from: null, until: { at: "retirement" }, pension: null, depot: null }],
     accounts: [],
     events: [],
+    payInSchedules: [],
     payInChanges: [],
     flat: null,
   });
@@ -1498,7 +1501,7 @@ test("returns: time-weighted months chained, and money-weighted", () => {
   assert.equal(F.monthlyReturns(lost)[0].rate, null, "not -133 %");
   assert.equal(F.returnsOf(lost).all, null, "since the start, a year: no number");
   assert.equal(F.returnsOf(lost).year, 0, "the last 12 months are after it");
-  close(F.monthlyReturns([lost[0], { ...lost[1], value: 500 }])[0].rate, -1, "exactly half is all lost");
+  assert.equal(F.monthlyReturns([lost[0], { ...lost[1], value: 500 }])[0].rate, null, "a positive balance rules out a total loss");
 
   // Paying in before a fall weighs it more with money than with time.
   const timing = [
@@ -2730,7 +2733,7 @@ test("a version 17 file is upgraded: its flat ends no income", () => {
   const s = renting();
   // As version 19 had it, and before that the state pension's inputs.
   const old = {
-    ...s,
+    ...withoutSchedules(s),
     settings: (({ lifeExpectancy, ...rest }) => rest)(s.settings),
     categories: { ...s.categories, income: s.categories.income.filter((name) => name !== F.DEPOT) },
   };
@@ -3291,4 +3294,163 @@ test("the life expectancy: from the retirement age to 120, where the forecast en
   assert.equal(to(120).months.at(-1), "2110-12");
   assert.equal(o(95).stopsWorking().runsOut, null);
   assert.notEqual(o(120).stopsWorking().runsOut, null);
+});
+
+test("pay-in dates follow the TARGET calendar, including short months and year boundaries", () => {
+  const dates = (month, ...days) => F.payInDates([{ from: "2025-01", days }], month);
+  assert.deepEqual(dates("2026-05", 1, 2), ["2026-05-04", "2026-05-04"]);
+  assert.deepEqual(dates("2027-03", 26, 29), ["2027-03-30", "2027-03-30"]);
+  assert.deepEqual(dates("2026-12", 25, 26), ["2026-12-28", "2026-12-28"]);
+  assert.deepEqual(dates("2028-02", 31), ["2028-02-29"]);
+  assert.deepEqual(dates("2027-02", 31), ["2027-03-01"]);
+  assert.deepEqual(dates("2028-12", 31), ["2029-01-02"]);
+  assert.deepEqual(dates("2026-12", 24), ["2026-12-24"]);
+});
+
+test("a schedule dates new deposits without changing old returns or counting the opening value twice", () => {
+  const rec = (month, value, payIn = 0, oneOff = 0) => ({ account: "a", month, value, payIn, oneOff });
+  const s = store({ accounts: [{ id: "a", name: "Broker" }], records: [rec("2026-04", 10000), rec("2026-05", 80000, 90000)] });
+  const old = { ...withoutSchedules(s), version: 20, events: [{ id: "e", name: "Old", month: "2027-03", amount: 100 }] };
+  const migrated = F.parseStore(old).store;
+  assert.deepEqual(migrated.payInSchedules, []);
+  assert.deepEqual(migrated.events, old.events);
+  const two = F.savePayInSchedule(migrated, [1, 15], "2026-05");
+  assert.equal(two.from, "2026-06");
+  assert.deepEqual(F.portfolioSeries(two.store), F.portfolioSeries(s));
+  assert.equal(F.savePayInSchedule(s, [2], "2026-08").from, "2026-08");
+  const next = F.savePayInSchedule(two.store, [2], "2026-07").store;
+  assert.deepEqual(F.parseStore(JSON.parse(JSON.stringify(next))).store, next);
+  assert.deepEqual(F.payInDates(next.payInSchedules, "2026-06"), ["2026-06-01", "2026-06-15"]);
+  assert.deepEqual(F.payInDates(next.payInSchedules, "2026-07"), ["2026-07-02"]);
+  for (const days of [[], [0], [32], [1.5], [2, 2], [15, 2], [1, 2, 3]]) {
+    assert.equal(F.savePayInSchedule(s, days).ok, false);
+    assert.equal(F.parseStore({ ...s, payInSchedules: [{ from: "2026-06", days }] }).ok, false);
+  }
+  const june = { ...next, records: [rec("2026-05", 10000, 5000), rec("2026-06", 113000, 90000, 10000)] };
+  const series = F.portfolioSeries(june);
+  const base = 10000 + 45000 + 45000 * 16 / 30 + 5000;
+  close(F.returnsOf(series).all, 3000 / base, "weighted deposits and a mid-month one-off");
+  close(F.gains(series).rate, 3000 / base, "same dates for gains");
+  const factor = 1 + F.returnsOf(F.accountSeries(june, "a")).moneyWeighted;
+  close(55000 * factor + 45000 * factor ** (16 / 30) + 10000 * Math.sqrt(factor), 113000, "money-weighted dates");
+  const single = F.savePayInSchedule(migrated, [1], "2026-06").store;
+  const recovery = F.portfolioSeries({ ...single, records: [rec("2026-05", 10000), rec("2026-06", 80000, 90000), rec("2026-07", 104000)] });
+  close(F.returnsOf(recovery).all, 0.04, "a 20% fall after a first-day deposit and a 30% recovery");
+  assert.equal(F.gains(recovery).gain, 4000);
+});
+
+test("scheduled deposits roll into the next month once, including a change in amount", () => {
+  const s = outlookStore({ value: 0, goal: 30000000, payIn: 10000, settings: { birthYear: 1990 },
+    changes: [{ id: "c", from: { month: "2026-12" }, amount: 20000 }] });
+  // November 30 is open. January 31 is a Sunday, February 28 too.
+  const scheduled = F.savePayInSchedule(s, [31], "2026-11").store;
+  const values = F.fiOutlook(scheduled, "2026-11").forecast().plans.keep.values;
+  assert.deepEqual(values.slice(0, 6), [0, 10000, 30000, 30000, 50000, 90000]);
+  const early = F.savePayInSchedule(s, [2, 14], "2026-11").store;
+  const o = F.fiOutlook(F.saveSettings(early, { expectedReturn: 8 }), "2026-11");
+  const g = 1.08 ** (1 / 12);
+  const november = 5000 * (g ** (29 / 30) + g ** (15 / 30)); // 14th is Saturday
+  close(o.path().points[0].mid, november, "the path uses both payment days");
+  close(o.plans().plans.find((p) => p.key === "keep").values.mid[1], november, "the forecast agrees");
+});
+
+test("dated one-offs earn growth from their day and old month-only entries keep their value", () => {
+  assert.equal(F.parseDate("29/02/2028"), "2028-02-29");
+  assert.equal(F.parseDate("29/02/2027"), null);
+  const s = outlookStore({ goal: 30000000, rate: 8, settings: { birthYear: 1990 } });
+  const event = { id: null, name: "Gift", month: "2026-11", amount: 10000 };
+  assert.equal(F.saveEvent(s, { ...event, day: 31 }).ok, false);
+  const before = F.saveEvent(s, event).store;
+  assert.equal(F.fiOutlook(before, "2026-11").path().points[0].mid, 10000);
+  const dated = F.saveEvent(before, { ...before.events[0], day: 16 }).store;
+  assert.deepEqual(F.parseStore(JSON.parse(JSON.stringify(dated))).store, dated);
+  assert.equal(F.parseStore({ ...dated, events: [{ ...dated.events[0], day: 0 }] }).ok, false);
+  close(F.fiOutlook(dated, "2026-11").path().points[0].mid, 10000 * 1.08 ** (1 / 24), "half a month");
+});
+
+test("closed accounts keep their return through years at zero", () => {
+  for (const [paid, rate] of [[10000, 0], [10100, 1.01 ** 24 - 1]]) {
+    const s = store({ accounts: [{ id: "a", name: "Broker" }], records: [
+      { account: "a", month: "2016-01", value: 10000, payIn: 0 },
+      { account: "a", month: "2016-02", value: 0, payIn: -paid },
+    ] });
+    close(F.returnsOf(F.accountSeries(s, "a", "2026-12")).moneyWeighted, rate, "no artificial loss");
+  }
+});
+
+test("What if applies new pay-ins, spending and rates only from this month", () => {
+  const s = outlookStore({ value: 258000 * EUR, goal: 300000 * EUR, settings: { birthYear: 1990 } });
+  const now = "2027-11"; // a year between the latest values and the start of the scenario
+  const o = F.fiOutlook(s, now);
+  assert.equal(o.payIns().rows.find((x) => x.amount === 2500 * EUR).retires, "2029-04");
+  const cuts = F.spendingWhatIf(s, now).rows;
+  assert.equal(cuts.find((x) => x.percent === -10).retires, "2037-11");
+  assert.equal(cuts.find((x) => x.percent === -20).retires, now);
+  const current = F.saveMonth(s, "2027-10", [{ account: "a", value: 258000 * EUR, payIn: 0 }]);
+  assert.deepEqual(F.growthWhatIf(s, now), F.growthWhatIf(current, now));
+});
+
+test("whole months of coverage survive rounding without hiding a cent shortfall", () => {
+  const s = outlookStore({ value: 150005 });
+  s.expenses = [{ amount: 120004, everyMonths: 12 }];
+  assert.equal(F.metrics(s).coveredMonths, 15);
+  assert.equal(F.emergencyFund(150005, 120004 / 12, 15).months, 15);
+  assert.equal(F.metrics(F.saveMonth(s, "2026-10", [{ account: "a", value: 150004, payIn: 0 }])).coveredMonths, 14);
+});
+
+test("loans can pay off beyond the projection horizon", () => {
+  const terms = { loan: 120100 * EUR, interest: 0, interestAfter: 0, fixedYears: 10, repayment: { amount: 100 * EUR } };
+  const loan = F.loanSchedule(terms);
+  assert.deepEqual([loan.months, loan.last, loan.interest], [1201, 10000, 0]);
+  const long = F.loanSchedule({ ...terms, interest: 0.5, interestAfter: 0.5 });
+  let rest = terms.loan;
+  for (let i = 1; i < long.months; i++) rest += rest / 2400 - 10000;
+  assert.equal(long.last, Math.round(rest * (1 + 1 / 2400)));
+  const result = F.flatWhatIf(renting(), { ...FLAT, price: terms.loan, costsPercent: 0, ownMoney: 0, ...terms }, "2026-11");
+  assert.equal(result.schedule.paidOff, "2128-01");
+  assert.equal(result.buying, null);
+});
+
+test("milestones already reached stay reached even if the next plan can only start now", () => {
+  const s = outlookStore({ value: 400000 * EUR, goal: 300000 * EUR, settings: { birthYear: 1990 } });
+  s.expenses[0].essential = true;
+  const o = F.fiOutlook(s, "2027-04");
+  for (const goal of Object.values(o.milestones())) {
+    assert.equal(goal.month, "2026-10");
+    assert.equal(goal.months, 0);
+  }
+  assert.equal(o.path().reach.mid, o.start);
+  assert.deepEqual(o.path().points, []);
+  assert.equal(o.stopsWorking().retires, "2027-04");
+});
+
+test("scheduled deposits and withdrawals in different accounts use separate dates", () => {
+  const s = store({
+    accounts: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+    payInSchedules: [{ from: "2026-06", days: [1] }],
+    records: [
+      { account: "a", month: "2026-05", value: 10000, payIn: 0 },
+      { account: "b", month: "2026-05", value: 10000, payIn: 0 },
+      { account: "a", month: "2026-06", value: 16000, payIn: 5000 },
+      { account: "b", month: "2026-06", value: 8000, payIn: -2000 },
+    ],
+  });
+  const series = F.portfolioSeries(s);
+  close(F.returnsOf(series).all, 1000 / (20000 + 5000 - 1000), "only the withdrawal counts at mid-month");
+  const factor = 1 + F.moneyWeighted(series);
+  close(25000 * factor - 2000 * Math.sqrt(factor), 24000, "separate cash flows");
+});
+
+test("three payment dates after rollover can still give exactly zero gain", () => {
+  const s = store({
+    accounts: [{ id: "a", name: "A" }],
+    payInSchedules: [{ from: "2026-02", days: [15, 31] }],
+    records: [
+      { account: "a", month: "2026-02", value: 10000, payIn: 0 },
+      { account: "a", month: "2026-03", value: 22290, payIn: 12290 },
+    ],
+  });
+  const series = F.portfolioSeries(s);
+  assert.equal(series[1].flows.length, 3);
+  assert.equal(F.moneyWeighted(series), 0);
 });

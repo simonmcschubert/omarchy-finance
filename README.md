@@ -135,6 +135,14 @@ Finance window's browser profile. The data file stays.
     one: a raise from April, nothing during a sabbatical and then the
     average again, 500 € from age 45. A change that has started is what you
     pay in now, until you delete it.
+  - **Pay-in frequency** under Future pay-ins lets you choose one or two
+    days of the month. Twice a month splits the monthly amount equally.
+    Save dates applies the schedule from the first month without a portfolio
+    balance, this month at the earliest. Earlier months keep their timing.
+    If a day is missing in a short month, Finance starts at the last day.
+    On weekends and [TARGET closing days](https://www.ecb.europa.eu/paym/target/t2/html/index.en.html)
+    it moves the payment to the next business day, even into the next month.
+    Record deposits in the month they arrive.
   - Rise with inflation (off by default): off, every pay-in stays the same
     amount of money for good. On, pay-ins are in today's money like your
     expenses, and the projections raise them by the inflation.
@@ -143,7 +151,7 @@ Finance window's browser profile. The data file stays.
     money, also with rising pay-ins.
   - Emergency fund (default 6): how many months of expenses to keep in
     emergency-fund accounts; 0 sets no target.
-  - Planned one-offs; see [Forecast](#forecast).
+  - Planned one-offs use a full date. See [Forecast](#forecast).
   - Categories, one list for expenses and one for income. A new data file
     starts with a few common ones. Renaming a category renames it on every
     expense or income that has it; deleting one leaves them without a
@@ -159,7 +167,7 @@ Finance window's browser profile. The data file stays.
   - Number format for amounts and percentages: `1.000.000,00` (default),
     with the currency sign after the amount (`1.234,56 €`), or
     `1,000,000.00`, with it before (`€1,234.56`). Amounts can be typed
-    either way. Dates follow the system language.
+    either way. Planned one-offs use DD/MM/YYYY.
   - Year of birth and the retirement age (default 67): the age you stop
     working at the latest, for employees usually when the state pension
     starts without deductions. The forecast works out when you could stop
@@ -317,20 +325,24 @@ accounts, the net worth.
 **Returns**, on the dashboard under the Portfolio history chart, for the
 portfolio and each invested account:
 
-- Time-weighted this year, over the last 1, 3 and 5 years (3 and 5 a year)
-  and since the start: each month's return (the change in value less what
-  went in, ÷ the value at the start plus half of what went in) chained.
-  It says what the investments did, whenever money went in or out, and
-  compares with an index or a fund.
+- The time-weighted columns estimate how the investments performed this
+  year, over 1, 3 and 5 years and since the start. Finance divides each
+  month's gain by the opening balance plus each payment weighted by the
+  fraction of the month left. It compounds the monthly returns and shows
+  the 3 and 5 year results per year.
 - Money-weighted since the start (the internal rate of return): what your
   money earned, with when it went in; paying in before a rise makes it
   higher, before a fall lower.
 
 Since the start, both are a year from 12 months of history on, and over the
-whole time before. Pay-ins, one-offs and an account's first value count
-from the middle of their month. A month that ends with less than half of
-what went in has no time-weighted return (it would be a loss of more than
-everything), and neither has a time-weighted period with it: it shows “–”.
+whole time before. Both use the saved pay-in days to estimate when
+regular deposits arrived. Finance splits the recorded amount equally over
+the payment dates in that month. Older deposits, withdrawals, recorded
+one-offs and a newly tracked account's opening value count at mid-month.
+Large payments can distort estimates. A loss when little was invested
+can outweigh later gains in the time-weighted columns even when your
+money earned a positive return. If the estimate implies a loss above 100%
+or a total loss with money still invested, the period shows “–”.
 A column no row has a number for, such as 5 years with a shorter history,
 is left out.
 
@@ -494,7 +506,9 @@ not in the data file.
 
 - It starts from the portfolio in the latest month, and grows it by the
   growth rate every month (8 % a year is about 0.64 % a month), as Time to
-  FI on the dashboard does. Stop working retires when that counts FI.
+  FI on the dashboard does. Scheduled pay-ins grow from their business
+  day. Without a schedule they arrive at month end. Stop working retires
+  when that counts FI.
 - Retirement starts in January of the year you reach the retirement age.
   Expenses and income that start or end at retirement follow each plan's
   retirement; for Retire at FI that is the month after FI.
@@ -504,10 +518,11 @@ not in the data file.
   right after you start living off the portfolio hurt most. Taxes are left
   out, but for the income tax set on an Altersvorsorgedepot.
 
-**Planned one-offs**, in Settings › Data, are money that comes in
-or goes out once in a month to come: an inheritance, a house deposit, a
-car, a sabbatical (what you live on then, and the pay-ins you skip). Every
-plan gets them in their month, as do Time to FI and the Path to FI chart.
+**Planned one-offs**, in Settings › Data, are money that comes in or
+goes out once, such as an inheritance or a house deposit. Enter the date
+as DD/MM/YYYY. Every plan counts growth from that day, including weekends,
+as do Time to FI and the Path to FI chart. Existing month-only entries
+keep their month-end timing until you give them a date.
 Coast FI sets aside those that take money out before retirement, but never
 counts on one that pays in before it comes. Amounts are in
 today's money and rise with inflation, like expenses. They are saved; a
@@ -521,7 +536,9 @@ other choices would do is on What if.
 
 ![What if: stopping at an age you pick, and paying in or spending more or less](docs/what-if.png)
 
-Each card changes one thing and compares your plan with it. None of them
+Each card changes one thing and compares your plan with it. When balances
+are missing, pay-in, spending, growth and inflation scenarios keep the
+original plan through last month and apply changes from now on. None of them
 changes your plan: the Dashboard and the Forecast stay as they are. Like
 the Forecast, the cards need your year of birth and your expenses; Buying
 a flat works without them, but compares no ages then. Each counts when
@@ -654,7 +671,8 @@ what the flat changes:
   the interest in all; and where the own money comes from.
 
 A payment that doesn't cover the interest after the fixed years never pays
-the loan off: the panel says so and compares nothing.
+the loan off. Finance also skips the retirement comparison when a loan takes
+more than 100 years to pay off. The panel distinguishes these two cases.
 
 ![Buying a flat: a loan with 10 fixed years, the rent that stops, and what it changes](docs/flat.png)
 

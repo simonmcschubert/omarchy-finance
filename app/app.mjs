@@ -518,7 +518,7 @@ function keepingDrafts(draw = render) {
       if (!el || el instanceof RadioNodeList) continue;
       el.value = value;
       // A choice shows its field: a start or end, the future pay-in.
-      if (el.tagName === "SELECT" && el.closest(".bound")) el.dispatchEvent(new Event("change"));
+      if (el.tagName === "SELECT" && el.closest(".bound, .schedule-form")) el.dispatchEvent(new Event("change"));
     }
   });
   if (focused && focused[0] >= 0) forms()[focused[0]]?.elements.namedItem(focused[1])?.focus?.();
@@ -2154,9 +2154,11 @@ function returnsCard(store) {
     .filter(([key]) => rows.some(([, r]) => r[key] !== null));
   if (columns.length === 0) return null;
   return card(["Returns", info("the returns",
-      "All but Your money are time-weighted: what the investments did, month by month chained, whatever was paid in or out. Compare them with an index or a fund.",
-      "Your money is money-weighted: what your money earned, given when you paid it in. Paying in before a rise makes it higher, before a fall lower.",
-      "Since the start, both are a year once there are 12 months or more, and the whole time before that. Pay-ins and one-offs count from the middle of their month. A dash means there is no return for that period.")],
+      "The first columns compound monthly returns. A loss when you had little invested can still outweigh later gains here.",
+      "Your money accounts for how much you invested and when. It can be positive even when Since the start is negative.",
+      "Both since-start figures are annual rates after 12 months and cover the whole period before then. A dash means there is no reliable rate for that period.",
+      ["Regular deposits use the dates in ", settingsLink("data", "Future pay-ins"), ". Older deposits, withdrawals and recorded one-offs use mid-month. Large payments can distort estimates."])],
+    h("p", { class: "muted" }, "Estimated returns · Both figures since the start are annual after 12 months."),
     h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, h("th", null, ""), columns.map(([, label]) => h("th", { class: "num" }, label)))),
       h("tbody", null, rows.map(([name, r]) => h("tr", null,
@@ -3005,7 +3007,7 @@ function flatCard() {
       const [first, ...changes] = s.payments;
       rows.push(["Loan", money(r.loan)],
         ["Payment", [`${money(first.amount)} a month`, changes.map((p) => h("span", { class: "sub" }, ` · ${money(p.amount)} from ${monthLabel(p.month)}`))]]);
-      if (s.months !== null) {
+      if (s.paidOff !== null) {
         rows.push(["Paid off", `${monthLabel(s.paidOff)}${birthYear === null ? "" : `, at ${F.ageIn(s.paidOff, birthYear)}`}`],
           ["Interest", `${money(s.interest)} in all`]);
       }
@@ -3028,6 +3030,8 @@ function flatCard() {
       const payment = s.payments.at(-1).amount;
       const late = s.payments.length > 1 || payment > (r.loan * flat.interest) / 1200;
       head = h("p", { class: "flat-error" }, `${money(payment)} a month doesn't cover the interest${late ? ` of ${percentUnit.format(flat.interestAfter ?? flat.interest)} after the fixed years` : ""}: the loan is never paid off.`);
+    } else if (s.months > F.MAX_PROJECTION_MONTHS) {
+      head = h("p", { class: "muted" }, "The loan runs longer than the 100-year forecast. Retirement dates cannot be compared.");
     } else if (r.renting && r.buying) {
       head = verdict(r);
     } else if (birthYear === null) {
@@ -3407,7 +3411,44 @@ function payInsCard(store) {
       info("rising pay-ins",
         "Off, every pay-in stays the same amount of money for good, as typed.",
         "On, the amounts are in today's money, like your expenses: the projections raise them by the inflation set under Assumptions, as if you raised your savings plan with prices.")),
+    payInScheduleForm(store),
     coastForm);
+}
+
+function payInScheduleForm(store) {
+  const schedule = store.payInSchedules.at(-1);
+  const days = schedule?.days ?? [2];
+  const day = (name, value) => h("input", { type: "number", name, value, min: 1, max: 31, required: true });
+  const first = day("firstDay", days[0]);
+  const second = day("secondDay", days[1] ?? 16);
+  const secondField = field("Second day", second);
+  const frequency = h("select", { name: "frequency", value: days.length },
+    h("option", { value: 1 }, "Once a month"), h("option", { value: 2 }, "Twice a month"));
+  const toggle = () => {
+    if (frequency.value === "2" && second.disabled && second.valueAsNumber <= first.valueAsNumber) {
+      second.value = Math.min(31, first.valueAsNumber + 14);
+      if (first.valueAsNumber === 31) first.value = 17;
+    }
+    secondField.hidden = second.disabled = frequency.value === "1";
+  };
+  frequency.addEventListener("change", toggle);
+  toggle();
+  const form = h("form", { class: "schedule-form", onsubmit: (event) => {
+    event.preventDefault();
+    const result = F.savePayInSchedule(store, second.disabled ? [first.valueAsNumber] : [first.valueAsNumber, second.valueAsNumber]);
+    if (!result.ok) return showError(form, result.error);
+    commit(result.store, `Saved pay-in dates from ${monthLabel(result.from)}.`);
+  } },
+    field("Pay-in frequency", frequency,
+      "Twice a month splits the monthly amount equally. In short months, day 31 or another missing day starts at month end.",
+      "Weekends and TARGET holidays move payments to the next business day, even in the next month. Enter deposits in the month they arrive."),
+    field("First day", first), secondField,
+    h("button", { type: "submit" }, "Save dates"));
+  const month = schedule && (schedule.from > F.currentMonth() ? schedule.from : F.currentMonth());
+  const note = schedule
+    ? `${monthLabel(month)} pay-in dates · ${F.payInDates(store.payInSchedules, month).map((d) => d.split("-").reverse().join("/")).join(" and ")}.`
+    : "No dates saved. Returns estimate past deposits at mid-month.";
+  return h("div", null, form, h("p", { class: "muted" }, note, " Changes apply from the first unrecorded month, this month at the earliest."));
 }
 
 // Planned one-offs: an inheritance, a house deposit, a sabbatical. Each
@@ -3415,21 +3456,24 @@ function payInsCard(store) {
 function eventsCard(store) {
   const { start } = outlook(store);
   const editing = store.events.find((e) => e.id === state.editingEvent) ?? null;
+  const dateText = (event) => `${String(event.day).padStart(2, "0")}/${F.monthToText(event.month)}`;
   const form = h("form", { class: "event-form", onsubmit: (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const month = F.parseMonth(data.get("month"));
-    if (!month) return showError(event.currentTarget, `Month: enter ${MONTH_HINT}.`);
+    const date = F.parseDate(data.get("date"));
+    if (!date) return showError(event.currentTarget, "Enter a valid date as DD/MM/YYYY.");
     const amount = F.parseMoney(data.get("amount"));
     if (!amount.ok) return showError(event.currentTarget, `Amount: ${amount.error}.`);
-    const result = F.saveEvent(store, { id: editing?.id ?? null, name: data.get("name"), month, amount: amount.cents });
+    const result = F.saveEvent(store, { id: editing?.id ?? null, name: data.get("name"), month: date.slice(0, 7), day: Number(date.slice(-2)), amount: amount.cents });
     if (!result.ok) return showError(event.currentTarget, `${result.error}.`);
     state.editingEvent = null;
     state.focus = "#event-name";
     commit(result.store, `${editing ? "Saved" : "Added"} ${String(data.get("name")).trim()}.`);
   } },
     h("label", null, "Name", h("input", { id: "event-name", name: "name", autocomplete: "off", required: true, value: editing?.name ?? "", placeholder: "Inheritance" })),
-    field("Month", monthField({ name: "month", required: true, value: editing?.month ?? "" })),
+    field("Date", h("input", { name: "date", required: true, autocomplete: "off", placeholder: "DD/MM/YYYY",
+      value: editing?.day ? dateText(editing) : "" }),
+      editing && !editing.day ? `Choose a day for the existing one-off in ${monthLabel(editing.month)}.` : "Use DD/MM/YYYY. One-offs count on the day you enter."),
     h("label", null, "Amount (negative: taken out)", h("input", { name: "amount", class: "amount", inputmode: "decimal", autocomplete: "off", required: true,
       value: editing ? inputMoney(editing.amount) : "", placeholder: inputMoney(-2000000) })),
     h("div", { class: "form-actions" },
@@ -3438,7 +3482,7 @@ function eventsCard(store) {
   const rows = store.events.map((event) => {
     const past = event.month <= start;
     return h("tr", { class: event.id === state.editingEvent ? "editing" : null },
-      h("td", null, monthLabel(event.month)),
+      h("td", null, event.day ? dateText(event) : monthLabel(event.month)),
       h("td", null, event.name, past ? h("div", { class: "sub" }, "Before the forecast starts: enter it under Portfolio as a one-off") : null),
       h("td", { class: "num" }, signedMoney(event.amount)),
       h("td", { class: "actions" },
@@ -3450,9 +3494,9 @@ function eventsCard(store) {
   });
   return card(["Planned one-offs", info("planned one-offs",
       "Money that comes in or goes out once: an inheritance, a house deposit, a car, a sabbatical (what you live on, and the pay-ins you skip).",
-      "Every plan gets it in its month, as do the milestones and the Path to FI chart. Amounts are in today's money and rise with inflation, like expenses.")],
-    rows.length ? h("div", { class: "table-wrap" }, h("table", null,
-      h("thead", null, h("tr", null, h("th", null, "Month"), h("th", null, "Name"), h("th", { class: "num" }, "Amount"), h("th"))),
+      "Every plan counts it from the date entered. Older entries with only a month count at month end. Amounts are in today's money and rise with inflation, like expenses.")],
+    rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "events" },
+      h("thead", null, h("tr", null, h("th", null, "Date"), h("th", null, "Name"), h("th", { class: "num" }, "Amount"), h("th"))),
       h("tbody", null, rows))) : null,
     form);
 }
