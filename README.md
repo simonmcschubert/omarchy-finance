@@ -270,8 +270,21 @@ On the **Expenses** tab, choose **+ Add expense** to enter a regular
 payment or **Edit** to change one. Each expense and income has a name,
 a category, an amount, and how often it is paid, in months
 (1 monthly, 3 quarterly, 12 yearly, 24 every two years,
-or any other number up to 120). Enter income after tax. Only current
-amounts: when the rent goes up, edit it and the numbers change.
+or any other number up to 120). Enter income after tax. When an expense
+changes, edit its amount.
+
+- Under **Scheduled changes**, choose **+ Add change** to plan a new net
+  amount for regular income. Pick a month or an age and enter the full
+  amount per payment. For example, a monthly salary of 4.000 € can rise to
+  4.500 € in April 2027 and drop to 3.000 € at age 40. Use 0 for a break
+  and add another change when the income resumes. Save the income to keep
+  all its changes.
+- The list shows upcoming monthly amounts below the income. Each change
+  applies until the next one or the end of that income. The Dashboard
+  counts the amount in effect this month. The Forecast uses changes to
+  income that continues after retirement. Investment contributions stay
+  as planned in Settings. State pension and Altersvorsorgedepot amounts
+  follow their own calculations.
 
 - **Starts** now, at retirement, at an age or in a month, and **ends**
   never, at retirement, at an age or after a month: childcare from August
@@ -342,6 +355,8 @@ All the numbers can be changed. Income tax is left out but for the
 Altersvorsorgedepot's.
 
 ![Expenses: essential ones marked, health insurance from retirement until 67 under Later, two inactive, and the health insurance helper](docs/expenses.png)
+
+![Scheduling a new monthly salary from April 2027 and another from age 40](docs/income-changes.png)
 
 ![Income: a salary until retirement, and the state pension being edited, with how it is worked out](docs/income.png)
 
@@ -433,7 +448,7 @@ values), and the month with your age then.
 
 | Milestone | Needs |
 | --- | --- |
-| FI | The FI number: what the portfolio would need when retiring now. It covers regular expenses with their buffer, replacements and the trip allowance for retirement, less the income that counts then. Once nothing starts or ends any more, that amount × 12 ÷ withdrawal rate (× 25 at 4 %); until then, what it pays on top of that, month by month, such as bridging the years until a pension starts. Never more than the highest monthly amount × 12 ÷ withdrawal rate. With constant payments, monthly need × 12 ÷ withdrawal rate |
+| FI | The FI number: what the portfolio would need when retiring now. It covers regular expenses with their buffer, replacements and the trip allowance for retirement, less the income that counts then. After the last change in expenses or income, that amount × 12 ÷ withdrawal rate (× 25 at 4 %); until then, what it pays on top of that, month by month, such as bridging the years until a pension starts. Never more than the highest monthly amount × 12 ÷ withdrawal rate. With constant payments, monthly need × 12 ÷ withdrawal rate |
 | Lean FI | The same for essential expenses and purchases only. The buffer applies only to regular essentials. Trips are excluded |
 | Coast FI | What the portfolio needs now to grow to the FI number by the retirement age without another pay-in, at the expected return, plus what planned one-offs take out before then: as Stop investing on the Forecast page counts it. Planned pay-ins and one-offs that pay in don't lower it; they only make the portfolio get there sooner. Shown with a year of birth, until retirement |
 
@@ -529,7 +544,8 @@ that doesn't happen before retirement says “Not before 67”.
 
 While retired, a step splits the bar wherever that amount changes, with its
 cause under it: an income that starts (“+ State pension”,
-“+ Altersvorsorgedepot”, a private pension, rent) or an expense that ends. A cause that would run into the one
+“+ Altersvorsorgedepot”, a private pension, rent), a change in income
+or an expense that ends. A cause that would run into the one
 before goes a line lower. The bar's height splits into what the portfolio
 pays (orange) and what other income pays (aqua), so a large pension shows
 as mostly aqua, a small one as a thin line, and none as orange to the end.

@@ -13,6 +13,13 @@ _Avoid_: cost, bill, salary for income in general.
 retirement, at an age or in a month. An end is never, at retirement, at an
 age or after a month. Ages and retirement mean January of their year.
 
+**Scheduled income change** (`income[].changes`) sets a new net amount per
+payment from a month or an age. `incomeAt()` uses the latest change that
+has started, or the initial amount until then. The payment interval stays
+the same. Zero pauses income. Changes apply only while the income counts
+and leave the pay-in plan alone. Files before version 26 have no changes.
+The two calculated income categories below cannot have scheduled changes.
+
 **State pension** (`STATE_PENSION`): the built-in income category, which
 can't be renamed or deleted, and its income. The amount is worked out from
 Rentenpunkte (`statePension()`), paid every month from the age it starts,
