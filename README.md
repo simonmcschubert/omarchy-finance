@@ -233,18 +233,19 @@ as they are. Active estimates still count.
 On the **Purchases** tab, choose a category and enter the quantity, the
 price of one item and how often you expect to replace it. New purchases
 and those saved before categories were added start in **Other**.
+Purchases are grouped by category, with the highest monthly total first.
 The category is independent of **Essential** and has no effect on
-estimates or the order of the list. The quantity starts at 1 for both
+estimates. The quantity starts at 1 for both
 new and existing purchases. Two phones at 720 € each, replaced every
 three years, add 40 € a month.
 Choose 1 to 10 years, 15, 20 or 25 years. Existing 6- and 18-month
 intervals stay in place until you change them. Use the up and down
-arrows to reorder purchases. Finance saves the order immediately.
+arrows to reorder purchases within a category. Finance saves the order immediately.
 In retirement, keep the same interval, change it or stop replacing it.
 An essential phone counts towards basic living costs and Lean FI.
 There is no purchase history.
 
-![Purchases and their monthly cost now and in retirement](docs/purchases.png)
+![Purchases grouped by category with monthly subtotals](docs/purchases.png)
 
 On the **Trips** tab, set a fixed annual allowance. You can set a different
 amount in retirement, including zero. The allowance alone counts towards

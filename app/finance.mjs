@@ -1778,21 +1778,30 @@ export function incomeSplit(m) {
   return { expenses: m.baseExpenses, invested, leftOver: Math.max(0, rest), over: Math.max(0, -rest) };
 }
 
-// Groups expenses or income by category, largest monthly total first.
-export function byCategory(items) {
+// Largest monthly total first. Keep the saved order within each group.
+function groupByCategory(items, monthly) {
   const groups = new Map();
   for (const item of items) {
     const key = item.category;
     if (!groups.has(key)) groups.set(key, { category: key, monthly: 0, items: [] });
     const group = groups.get(key);
-    group.monthly += monthlyAmount(item);
+    group.monthly += monthly(item);
     group.items.push(item);
   }
-  const list = [...groups.values()];
+  return [...groups.values()].sort((a, b) => b.monthly - a.monthly || a.category.localeCompare(b.category));
+}
+
+export function purchasesByCategory(items, retired) {
+  return groupByCategory(items, (item) => replacementCost(item, retired));
+}
+
+// Regular expenses and income also sort the items by monthly amount.
+export function byCategory(items) {
+  const list = groupByCategory(items, monthlyAmount);
   for (const group of list) {
     group.items.sort((a, b) => monthlyAmount(b) - monthlyAmount(a) || a.name.localeCompare(b.name));
   }
-  return list.sort((a, b) => b.monthly - a.monthly || a.category.localeCompare(b.category));
+  return list;
 }
 
 export function categoryUse(store, kind, name) {
@@ -2935,12 +2944,12 @@ function pensionError(item) {
   return null;
 }
 
-// The order in the file is the display order.
+// Neighbors in a category can have other categories between them in the file.
 export function movePurchase(store, from, to) {
   if (from === to || !store.purchases[from] || !store.purchases[to]) return store;
+  if (store.purchases[from].category !== store.purchases[to].category) return store;
   const purchases = [...store.purchases];
-  const [item] = purchases.splice(from, 1);
-  purchases.splice(to, 0, item);
+  [purchases[from], purchases[to]] = [purchases[to], purchases[from]];
   return { ...store, purchases };
 }
 
