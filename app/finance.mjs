@@ -4,7 +4,7 @@
 // Money is stored as whole cents (integers): hundredths of the currency set
 // in settings. Months are "YYYY-MM" strings.
 
-export const VERSION = 22;
+export const VERSION = 25;
 
 export const KINDS = Object.freeze(["expenses", "income"]);
 
@@ -63,13 +63,17 @@ export const STATE_PENSION = "State pension";
 // pension. Its income is worked out for each plan from the depot's inputs
 // (the item's depot, depotIncome()).
 export const DEPOT = "Altersvorsorgedepot";
+export const OTHER_PURCHASES = "Other";
 
 // What a new data file starts with; categories can be changed in Settings,
 // all but the built-in ones.
 export const STARTER_CATEGORIES = Object.freeze({
   expenses: Object.freeze(["Food", "Health", "Housing", "Insurance", "Leisure", "Subscriptions", "Transport"]),
   income: Object.freeze([DEPOT, "Side income", STATE_PENSION, "Work"]),
+  purchases: Object.freeze(["Appliances", "Clothing & Shoes", "Electronics", "Fitness", "Furniture & Home",
+    "Health", "Transport", "Travel", OTHER_PURCHASES]),
 });
+export const CATEGORY_KINDS = Object.freeze(Object.keys(STARTER_CATEGORIES));
 
 // Replacement plans and the fixed annual allowance fund the estimates.
 // The trip list is for reference only.
@@ -81,7 +85,7 @@ export function emptyStore() {
   return {
     version: VERSION,
     settings: { ...DEFAULT_SETTINGS },
-    categories: { expenses: [...STARTER_CATEGORIES.expenses], income: [...STARTER_CATEGORIES.income] },
+    categories: structuredClone(STARTER_CATEGORIES),
     expenses: [],
     income: [],
     accounts: [],
@@ -138,7 +142,10 @@ function checkKeys(value, allowed, where) {
   }
 }
 
-const PURCHASE_KEYS = ["id", "name", "amount", "everyMonths", "retirementMonths", "essential"];
+const PURCHASE_KEYS_V22 = ["id", "name", "amount", "everyMonths", "retirementMonths", "essential"];
+const PURCHASE_KEYS_V23 = [...PURCHASE_KEYS_V22, "quantity"];
+const PURCHASE_KEYS = [...PURCHASE_KEYS_V23, "category"];
+export const REPLACEMENT_MONTHS = Object.freeze([12, 24, 36, 48, 60, 72, 84, 96, 108, 120, 180, 240, 300]);
 const TRIP_KEYS = ["id", "name", "month", "planned", "transport", "amount", "costs"];
 export const TRANSPORT = ["Flight", "Train", "Car", "Ferry", "Other"];
 export const TRIP_COSTS = { transport: "Flights / rail", stay: "Hotel / resort", local: "Local travel", food: "Eating out", other: "Other" };
@@ -147,7 +154,27 @@ export function tripTotal(trip) {
   return trip.amount ?? sum(Object.values(trip.costs));
 }
 
+export function purchaseCostError(amount, quantity) {
+  if (!isCents(amount, { min: 1 })) return "Enter a unit price above zero";
+  if (!Number.isSafeInteger(quantity) || quantity < 1) return "Enter a whole number of items, at least 1";
+  if (!isCents(amount * quantity)) return "The total price is too large";
+  return null;
+}
+
+function checkCategoryList(list, kind) {
+  if (!Array.isArray(list)) throw new Error(`categories.${kind} is not a list`);
+  const seen = new Set();
+  list.forEach((name, i) => {
+    const where = `categories.${kind}[${i}]`;
+    if (!isText(name) || name === "") throw new Error(`${where} is not a name`);
+    if (seen.has(name.toLowerCase())) throw new Error(`${where} repeats the name "${name}"`);
+    seen.add(name.toLowerCase());
+  });
+}
+
 function checkPlans(store) {
+  // Keep all previously valid intervals, including 6 and 18 months.
+  const interval = (months) => isWholeIn(months, { min: 1, max: 120 }) || REPLACEMENT_MONTHS.includes(months);
   checkKeys(store.tripAllowance, ["annual", "retirementAnnual"], "tripAllowance");
   const { annual, retirementAnnual } = store.tripAllowance;
   const valid = (amount) => isCents(amount, { min: 0 });
@@ -162,9 +189,13 @@ function checkPlans(store) {
       ids.add(item.id);
       if (!isText(item.name) || !item.name) throw new Error(`${where} has no name`);
       if (kind === "purchases") {
-        if (!isCents(item.amount, { min: 1 })) throw new Error(`${where} needs a positive price`);
-        if (!isWholeIn(item.everyMonths, { min: 1, max: 120 }) ||
-            (item.retirementMonths !== null && !isWholeIn(item.retirementMonths, { min: 0, max: 120 }))) throw new Error(`${where} has an invalid replacement interval`);
+        if (!store.categories.purchases.includes(item.category)) throw new Error(`${where} has a category that is not in categories.purchases`);
+        const error = purchaseCostError(item.amount, item.quantity);
+        if (error) throw new Error(`${where}: ${error}`);
+        const { everyMonths, retirementMonths } = item;
+        if (!interval(everyMonths) || (retirementMonths !== null && retirementMonths !== 0 && !interval(retirementMonths))) {
+          throw new Error(`${where} has an invalid replacement interval`);
+        }
         if (typeof item.essential !== "boolean") throw new Error(`${where}.essential must be true or false`);
       } else {
         if (!isMonth(item.month) || typeof item.planned !== "boolean" || !TRANSPORT.includes(item.transport)) throw new Error(`${where} has an invalid month, status or transport`);
@@ -196,6 +227,8 @@ export function isCurrency(value) {
 }
 
 const compareNames = (a, b) => a.localeCompare(b);
+const comparePurchaseCategories = (a, b) =>
+  Number(a === OTHER_PURCHASES) - Number(b === OTHER_PURCHASES) || compareNames(a, b);
 
 // Version 1 had no currency (always euros) and no list of categories: each
 // item had free text. The categories the items use become the list; the
@@ -418,6 +451,34 @@ function upgradeFromVersion19(value) {
   return next;
 }
 
+// The category list is saved in each file. Update it once so later edits
+// in Settings stick. Use any matching custom categories already present.
+function upgradeFromVersion24(value) {
+  // Check references before adding names that might hide invalid data.
+  const old = value.categories?.purchases;
+  checkCategoryList(old, "purchases");
+  checkPlans(value);
+  const removed = "Sports & Hobbies";
+  const renamed = "Health & Personal Care";
+  const names = old.filter((name) => name !== removed && name !== renamed);
+  const add = (name) => {
+    const existing = names.find((c) => c.toLowerCase() === name.toLowerCase());
+    if (existing) return existing;
+    names.push(name);
+    return name;
+  };
+  const health = old.includes(renamed) ? add("Health") : null;
+  add("Fitness");
+  add("Travel");
+  const categories = { ...value.categories, purchases: names.sort(comparePurchaseCategories) };
+  const purchases = value.purchases.map((item) => {
+    if (item.category === removed) return { ...item, category: OTHER_PURCHASES };
+    if (item.category === renamed) return { ...item, category: health };
+    return item;
+  });
+  return { ...value, version: 25, categories, purchases };
+}
+
 // Version 10 had broker accounts only: every account is invested.
 function upgradeFromVersion10(value) {
   const next = { ...value, version: 11 };
@@ -481,6 +542,27 @@ export function parseStore(value) {
       }
       value = { ...value, version: 22, ...emptyPlans() };
     }
+    // Each existing purchase already represents one replacement at its price.
+    if (isObject(value) && value.version === 22) {
+      if (!Array.isArray(value.purchases)) throw new Error("purchases is not a list");
+      const purchases = value.purchases.map((item, i) => {
+        checkKeys(item, PURCHASE_KEYS_V22, `purchases[${i}]`);
+        return { ...item, quantity: 1 };
+      });
+      value = { ...value, version: 23, purchases };
+    }
+    // Keep the user's order and estimates. Older purchases have no category.
+    if (isObject(value) && value.version === 23) {
+      checkKeys(value.categories, KINDS, "categories");
+      const categories = { ...value.categories, purchases: [...STARTER_CATEGORIES.purchases] };
+      if (!Array.isArray(value.purchases)) throw new Error("purchases is not a list");
+      const purchases = value.purchases.map((item, i) => {
+        checkKeys(item, PURCHASE_KEYS_V23, `purchases[${i}]`);
+        return { ...item, category: OTHER_PURCHASES };
+      });
+      value = { ...value, version: 25, categories, purchases };
+    }
+    if (isObject(value) && value.version === 24) value = upgradeFromVersion24(value);
     checkKeys(value, STORE_KEYS, "The file");
     if (Number.isInteger(value.version) && value.version > VERSION) {
       throw new Error(`it was saved by a newer version of Finance (file version ${value.version}); reload the page or update Finance`);
@@ -523,20 +605,11 @@ export function parseStore(value) {
     if (typeof payInsRiseWithInflation !== "boolean") throw new Error("settings.payInsRiseWithInflation must be true or false");
     if (!isCents(coastPayIn, { min: 0 })) throw new Error("settings.coastPayIn must be a number of cents, not negative");
 
-    checkPlans(value);
-    checkKeys(value.categories, KINDS, "categories");
-    for (const kind of KINDS) {
-      const list = value.categories[kind];
-      if (!Array.isArray(list)) throw new Error(`categories.${kind} is not a list`);
-      const seen = new Set();
-      list.forEach((name, i) => {
-        const where = `categories.${kind}[${i}]`;
-        if (!isText(name) || name === "") throw new Error(`${where} is not a name`);
-        if (seen.has(name.toLowerCase())) throw new Error(`${where} repeats the name "${name}"`);
-        seen.add(name.toLowerCase());
-      });
-    }
+    checkKeys(value.categories, CATEGORY_KINDS, "categories");
+    for (const kind of CATEGORY_KINDS) checkCategoryList(value.categories[kind], kind);
     for (const name of [STATE_PENSION, DEPOT]) if (!value.categories.income.includes(name)) throw new Error(`categories.income is missing "${name}"`);
+    if (!value.categories.purchases.includes(OTHER_PURCHASES)) throw new Error(`categories.purchases is missing "${OTHER_PURCHASES}"`);
+    checkPlans(value);
 
     const ids = new Set();
     for (const kind of KINDS) {
@@ -924,7 +997,7 @@ export function hasExpenses(store) {
 // A null retirement interval keeps the current one. Zero stops replacing it.
 export function replacementCost(item, retired) {
   const months = retired ? item.retirementMonths ?? item.everyMonths : item.everyMonths;
-  return months === 0 ? 0 : item.amount / months;
+  return months === 0 ? 0 : (item.amount * item.quantity) / months;
 }
 
 function monthlyCosts(store, items, retired, essential) {
@@ -2862,6 +2935,15 @@ function pensionError(item) {
   return null;
 }
 
+// The order in the file is the display order.
+export function movePurchase(store, from, to) {
+  if (from === to || !store.purchases[from] || !store.purchases[to]) return store;
+  const purchases = [...store.purchases];
+  const [item] = purchases.splice(from, 1);
+  purchases.splice(to, 0, item);
+  return { ...store, purchases };
+}
+
 export function deleteItem(store, kind, id) {
   const next = structuredClone(store);
   next[kind] = next[kind].filter((item) => item.id !== id);
@@ -3006,8 +3088,8 @@ export function savePayInSchedule(store, days, now = currentMonth()) {
   return { ok: true, store: { ...store, payInSchedules }, from };
 }
 
-// Adds a category (oldName null) or renames one, and with it every expense
-// or income that has it. Names are unique, ignoring case.
+// Adds a category (oldName null) or renames it on every item that uses it.
+// Names are unique, ignoring case.
 // Returns { ok: true, store } or { ok: false, error }.
 export function saveCategory(store, kind, oldName, name) {
   const clean = String(name ?? "").trim();
@@ -3024,23 +3106,22 @@ export function saveCategory(store, kind, oldName, name) {
     next.categories[kind] = next.categories[kind].map((c) => (c === oldName ? clean : c));
     for (const item of next[kind]) if (item.category === oldName) item.category = clean;
   }
-  next.categories[kind].sort(compareNames);
+  next.categories[kind].sort(kind === "purchases" ? comparePurchaseCategories : compareNames);
   return { ok: true, store: next };
 }
 
-// Whether a category is built in, State pension or Altersvorsorgedepot:
-// it can't be renamed or deleted.
+// Built-in categories can't be renamed or deleted.
 export function isBuiltIn(kind, name) {
+  if (kind === "purchases") return name === OTHER_PURCHASES;
   return kind === "income" && (name === STATE_PENSION || name === DEPOT);
 }
 
-// Removes a category; what had it is left without one. A built-in one
-// stays.
+// Purchases always have a category. Expenses and income can have none.
 export function deleteCategory(store, kind, name) {
   if (isBuiltIn(kind, name)) return store;
   const next = structuredClone(store);
   next.categories[kind] = next.categories[kind].filter((c) => c !== name);
-  for (const item of next[kind]) if (item.category === name) item.category = "";
+  for (const item of next[kind]) if (item.category === name) item.category = kind === "purchases" ? OTHER_PURCHASES : "";
   return next;
 }
 
