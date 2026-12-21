@@ -1050,6 +1050,15 @@ function tile(label, value, detail, extra) {
   return h("div", { class: "tile" }, h("div", { class: "tile-label" }, label), h("div", { class: "tile-value" }, value), extra ?? null, h("div", { class: "tile-detail" }, detail));
 }
 
+function estimatesInfo(about) {
+  return info(about,
+    "All four estimates are monthly, before the safety buffer.",
+    [h("strong", null, "Minimum"), " counts only current regular expenses marked Essential. It assumes you can postpone purchases for a while."],
+    [h("strong", null, "Basic"), " adds the monthly cost of replacing essential purchases."],
+    [h("strong", null, "Estimated"), " includes all current regular expenses, planned purchases and the trip allowance."],
+    [h("strong", null, "If retired today"), " uses the expenses, replacement intervals and trip allowance that would apply if you retired now, before income."]);
+}
+
 function viewDashboard() {
   const store = state.store;
   const m = F.metrics(store);
@@ -1065,11 +1074,11 @@ function viewDashboard() {
   const tiles = h("div", { class: "tiles" },
     tile("Monthly income", store.income.length ? money(m.income) : "–",
       store.income.length ? `net, ${money(m.income * 12)} a year` : h("a", { href: "#income" }, "Add income")),
-    tile(["Estimated living costs", info("estimated living costs",
-      "Monthly estimates before the buffer. Basic costs include essentials only. The retirement estimate uses the expenses, purchases and trip allowance that would apply if you retired today, before income.")],
+    tile(["Estimated living costs", estimatesInfo("estimated living costs")],
       hasExpenses ? money(m.baseExpenses) : "–",
       hasExpenses
-        ? h("a", { href: "#expenses" }, `Basic ${money(m.budget.expenses.essential.monthly)} · If retired today ${money(m.retirementExpenses)}`)
+        ? h("a", { href: "#expenses" }, `Minimum ${money(m.budget.expenses.essential.regular)} · Basic ${money(m.budget.expenses.essential.monthly)}`,
+            h("br"), `If retired today ${money(m.retirementExpenses)}`)
         : h("a", { href: "#expenses" }, store.expenses.length ? "All expenses are inactive" : "Add expenses")),
     tile(["Investment rate", m.investmentRate === null ? null
       : info("the investment rate", `The share of your net income you invest: ${payInSource(m.payIn)}, ${money(m.payIn.amount)} a month, of ${money(m.income)}. One-offs do not count.`)],
@@ -1160,8 +1169,8 @@ function milestonesCard(m) {
         store.settings.coastPayIn > 0
           ? ["The ", h("a", { href: "#forecast" }, "Forecast"), `'s Stop investing pays in ${money(store.settings.coastPayIn)} a month after it, as set in `, settingsLink("data"), "."]
           : ["As the ", h("a", { href: "#forecast" }, "Forecast"), "'s Stop investing counts it."]] },
-    lean && { name: "Lean FI", what: "essential expenses only", number: lean.fiNumber, progress: lean.progress, months: lean.months, never,
-      about: ["FI on the leanest budget: the FI number, worked out the same way, with only expenses and purchases marked Essential.",
+    lean && { name: "Lean FI", what: "essential expenses and purchases", number: lean.fiNumber, progress: lean.progress, months: lean.months, never,
+      about: ["Lean FI uses the same calculation as FI with only expenses and purchases marked Essential. It includes replacements because the budget has to last.",
         ["Mark them on the ", h("a", { href: "#expenses" }, "Expenses"), " page."]] },
     { name: "FI", what: "all expenses", number: fi.fiNumber, progress: fi.progress, months: fi.months, never,
       about: [`The FI number: what the portfolio needs to pay your expenses for good, ${multiple} × yearly expenses at a ${rate} withdrawal rate.`,
@@ -1666,13 +1675,15 @@ function viewExpenses() {
     ["trips", "Trips", PLANE, costs.trips],
   ];
   const tab = tabs.find(([key]) => location.hash === `#expenses/${key}`)?.[0] ?? "expenses";
-  const estimate = (label, amount) => h("div", null, h("dt", null, label), h("dd", null, money(amount)));
+  const estimate = (label, amount, accent = false) => h("div", null,
+    h("dt", null, label), h("dd", { class: accent ? "accent" : null }, money(amount)));
   return h("div", null,
     card(null,
-      h("div", { class: "card-head" }, h("h2", null, "Monthly estimates"), h("span", { class: "muted" }, "Before buffer")),
+      h("div", { class: "card-head" }, h("h2", null, "Monthly estimates", estimatesInfo("monthly estimates")), h("span", { class: "muted" }, "Before buffer")),
       h("dl", { class: "estimates" },
+        estimate("Minimum living costs", costs.essential.regular),
         estimate("Basic living costs", costs.essential.monthly),
-        estimate("Estimated living costs", costs.monthly),
+        estimate("Estimated living costs", costs.monthly, true),
         estimate("If retired today", retired.monthly))),
     card(null,
       h("nav", { class: "expense-tabs", "aria-label": "Expense planning" }, tabs.map(([key, title, paths, amount]) =>
@@ -2255,7 +2266,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
       kind === "expenses"
         ? h("div", { class: "check-row" },
             h("label", { class: "check" }, h("input", { type: "checkbox", name: "essential", checked: editing?.essential ?? false }), "Essential"),
-            info("Essential", "Needed even on the leanest budget, such as rent, food and insurance.", "Basic living costs, Lean FI and emergency coverage include essentials."))
+            info("Essential", "Needed even on the leanest budget, such as rent, food and insurance.", "Essential expenses count towards minimum and basic living costs, Lean FI and emergency coverage."))
         : null,
     ];
   }

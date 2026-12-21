@@ -50,11 +50,13 @@ retirement, `retirementAnnual` replaces it when set, including zero.
 Individual **trips** are optional records with a total or itemized
 costs. They never affect the budget or projections.
 
-**Essential** is a flag independent of category. Essential regular
-expenses and purchases make up **basic living costs**. **Estimated living
+**Essential** is a flag independent of category. **Minimum living costs**
+cover only current essential regular expenses. This short-term estimate
+assumes purchases can wait. **Basic living costs** add the monthly
+replacement cost of essential purchases. **Estimated living
 costs** add the rest of the regular expenses and purchases, plus the trip
 allowance. **If retired today** uses retirement terms before income. All
-three estimates are monthly, before buffer.
+four estimates are monthly, before buffer.
 
 **Inactive**: an expense switched off. It stays in the list but counts
 nowhere. Income is never inactive.

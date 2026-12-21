@@ -1724,11 +1724,15 @@ label {
 .estimates,
 .expense-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
+.expense-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .estimates {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-bottom: 0;
 }
 
@@ -1750,7 +1754,7 @@ label {
   overflow-wrap: anywhere;
 }
 
-.estimates > :nth-child(2) dd {
+.estimates dd.accent {
   color: var(--accent);
 }
 
@@ -2055,9 +2059,8 @@ label {
   }
 }
 
-@media (max-width: 720px) {
-  .estimates,
-  .trip-browser {
+@media (max-width: 880px) {
+  .estimates {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
@@ -2077,6 +2080,13 @@ label {
   .estimates dd {
     font-size: 17px;
     text-align: right;
+  }
+}
+
+@media (max-width: 720px) {
+  .trip-browser {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .expense-tabs {

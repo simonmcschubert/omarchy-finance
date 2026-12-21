@@ -1680,7 +1680,7 @@ test("budget: the month's totals with the buffer, and what the portfolio pays", 
   assert.equal(working.expenses.monthly, 1100 * EUR, "a quarterly 300 is 100 a month");
   assert.equal(working.expenses.buffer, 110 * EUR);
   assert.equal(working.expenses.total, 1210 * EUR);
-  assert.deepEqual(working.expenses.essential, { monthly: 1000 * EUR, total: 1100 * EUR });
+  assert.deepEqual(working.expenses.essential, { regular: 1000 * EUR, monthly: 1000 * EUR, total: 1100 * EUR });
   assert.equal(working.income.monthly, 3200 * EUR);
   assert.equal(working.need, 0, "the income pays it all");
   assert.equal(working.essentialNeed, 0);
@@ -1688,6 +1688,7 @@ test("budget: the month's totals with the buffer, and what the portfolio pays", 
   // Retiring now: health insurance starts, the salary ends.
   const retired = F.budget(s, now, now);
   assert.deepEqual(retired.expenses.now, [rent, insurance, health]);
+  assert.equal(retired.expenses.essential.regular, 1300 * EUR, "rent and health insurance");
   assert.equal(retired.expenses.total, 1540 * EUR);
   assert.equal(retired.income.monthly, 200 * EUR);
   assert.equal(retired.need, 1340 * EUR);
@@ -3614,6 +3615,7 @@ test("purchase quantity multiplies the unit price once, including in retirement 
     records: [{ account: "a", month: "2026-01", value: 150 * EUR }] });
   const m = F.metrics(s, "2026-02");
   assert.equal(m.baseExpenses, 50 * EUR);
+  assert.equal(m.budget.expenses.essential.regular, 0, "minimum excludes even essential purchases");
   assert.equal(m.budget.expenses.essential.monthly, 50 * EUR);
   assert.equal(m.emergency.months, 3);
   assert.equal(m.retirementExpenses, 20 * EUR);
@@ -3685,6 +3687,27 @@ test("moving a purchase preserves its settings and changes only the saved order"
   assert.equal(F.movePurchase(s, 2, 3), s);
 });
 
+test("minimum living costs include only current regular essentials at their monthly amount", () => {
+  const s = store({
+    settings: { ...F.DEFAULT_SETTINGS, bufferPercent: 10 },
+    expenses: [
+      { amount: 950 * EUR, everyMonths: 1, essential: true },
+      { amount: 600 * EUR, everyMonths: 12, essential: true },
+      { amount: 80 * EUR, everyMonths: 1, essential: false },
+      { amount: 40 * EUR, everyMonths: 1, essential: true, active: false },
+      { amount: 90 * EUR, everyMonths: 1, essential: true, until: { month: "2026-01" } },
+      { amount: 20 * EUR, everyMonths: 1, essential: true, from: { month: "2026-03" } },
+    ],
+    purchases: [phone],
+    tripAllowance: { annual: 2400 * EUR, retirementAnnual: null },
+  });
+  const costs = F.budget(s, F.monthIndex("2026-02")).expenses;
+  assert.equal(costs.essential.regular, 1000 * EUR);
+  assert.equal(costs.essential.monthly, 1025 * EUR);
+  assert.equal(costs.regular, 1080 * EUR);
+  assert.equal(costs.monthly, 1305 * EUR);
+});
+
 test("regular expenses alone get the buffer, including for Lean FI and emergency coverage", () => {
   const s = store({
     settings: { ...F.DEFAULT_SETTINGS, bufferPercent: 10, withdrawalRate: 4 },
@@ -3700,7 +3723,7 @@ test("regular expenses alone get the buffer, including for Lean FI and emergency
     records: [{ account: "a", month: "2026-01", value: 3375 * EUR }],
   });
   const m = F.metrics(s, "2026-02");
-  assert.deepEqual(m.budget.expenses.essential, { monthly: 1025 * EUR, total: 1125 * EUR });
+  assert.deepEqual(m.budget.expenses.essential, { regular: 1000 * EUR, monthly: 1025 * EUR, total: 1125 * EUR });
   assert.equal(m.emergency.months, 3);
   assert.equal(m.baseExpenses, 1450 * EUR);
   assert.equal(m.buffer, 120 * EUR);
