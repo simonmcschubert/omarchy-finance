@@ -547,10 +547,8 @@ const state = {
   notice: null, // { kind: "error" | "info", text, retry }; retry: goes once the server answers
   view: "dashboard",
   editing: { expenses: null, income: null }, // item id, or "" for a new expense
-  // The Income form once a category is picked that changes its fields
-  // (State pension, or another after it), until the income is saved or the
-  // edit cancelled: { category, name, values }, values being what was typed
-  // in the fields of either kind, by name.
+  // Keep the Income form when its fields change (a scheduled change added
+  // or removed, or a switch to or from a calculated pension).
   incomeDraft: null,
   planEdit: null, // { kind, item } for an open plan form, or { kind: "arrange" }
   selectedTrip: null,
@@ -597,6 +595,7 @@ async function request(method, body) {
 // Takes what the server returned for GET (or a 409) as the current data.
 function adopt(json) {
   state.planEdit = null;
+  state.incomeDraft = null;
   if (state.notice?.retry) state.notice = null;
   state.revision = json.revision;
   if (json.file) state.file = json.file;
@@ -2081,6 +2080,8 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   // the form shows its fields in place of the amount, how often, and when
   // it starts and ends.
   const draft = kind === "income" ? state.incomeDraft : null;
+  const byStart = (a, b) => F.changeIndex(a, birthYear) - F.changeIndex(b, birthYear);
+  const changes = draft?.changes ?? (editing?.changes ?? []).toSorted(byStart).map((change, key) => ({ key, change }));
   const picked = draft?.category ?? editing?.category ?? "";
   const builtIn = (category) => (kind !== "income" ? null : category === F.STATE_PENSION ? "pension" : category === F.DEPOT ? "depot" : null);
   const special = builtIn(picked);
@@ -2101,6 +2102,17 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
     if (kind === "income") state.incomeDraft = null;
     else state.focus = "#add-expense";
   };
+  // Stable field names keep each row's typed values, including the hidden
+  // month or age, when another row goes away.
+  function redrawIncome(form, rows, focus) {
+    const typed = Object.fromEntries([...form.elements].filter((control) => control.name).map((control) => [control.name, control.value]));
+    const category = typed.category;
+    const name = typed.name.trim();
+    const unnamed = name === "" || name === F.STATE_PENSION || name === F.DEPOT;
+    state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : typed.name, changes: rows, values: { ...draft?.values, ...typed } };
+    state.focus = focus;
+    render();
+  }
   const worked = special ? h("output", { class: "worked-out", "aria-live": "polite" }, "–") : null;
   const result = special ? h("p", { class: "pension-result", "aria-live": "polite" }) : null;
   const showPension = (form) => {
@@ -2193,7 +2205,15 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
         item.active = editing?.active ?? true;
         item.essential = data.get("essential") === "on";
       } else {
-        item.pension = null;
+        item.changes = [];
+        for (const { key } of changes) {
+          const start = readBound(data, `change-${key}`, "Change starts");
+          if (start.error) return showError(event.currentTarget, start.error);
+          const net = F.parseMoney(data.get(`net-${key}`));
+          if (!net.ok) return showError(event.currentTarget, `New amount: ${net.error}.`);
+          item.changes.push({ from: start.bound, amount: net.cents });
+        }
+        item.changes.sort(byStart);
       }
       const saved = F.saveItem(store, kind, item);
       if (!saved.ok) return showError(event.currentTarget, `${saved.error}.`);
@@ -2208,19 +2228,13 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
     categoryField(kind, picked, kind === "income" ? (event) => {
       const category = event.target.value;
       if (builtIn(category) === special) return;
-      // Every field, also an age or month its start or end hides now.
-      const typed = Object.fromEntries([...event.target.form.elements].filter((control) => control.name).map((control) => [control.name, control.value]));
-      const name = String(typed.name).trim();
-      // A built-in category names an income without a name of its own.
-      const unnamed = name === "" || name === F.STATE_PENSION || name === F.DEPOT;
-      state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : name, values: { ...draft?.values, ...typed } };
-      state.focus = "#item-category";
-      render();
+      redrawIncome(event.target.form, changes, "#item-category");
     } : null),
     special ? [
       h("div", { class: "field pension-amount" }, h("span", { class: "field-label" }, depot ? "Amount (net), working to " + store.settings.retirementAge : "Amount (net), worked out"), worked),
       h("div", { class: "pension-fields" }, pension ? pensionFields(editing) : depotFields(store, editing?.category === F.DEPOT ? editing : null)),
       result,
+      changes.length && !otherOne ? h("p", { class: "pension-note" }, "Saving calculated income will remove its scheduled changes.") : null,
       otherOne
         ? h("p", { class: "pension-note" }, pension ? "There is a state pension already: " : `There is an ${F.DEPOT} already: `,
             h("button", { type: "button", class: "link", onclick: () => edit(otherOne) }, `Edit ${otherOne.name}`))
@@ -2243,11 +2257,35 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   if (pension) queueMicrotask(() => showPension(form));
   if (depot) queueMicrotask(() => showDepot(form));
 
+  function incomeChanges() {
+    const add = () => {
+      const key = F.newId();
+      redrawIncome(form, [...changes, { key }], `[name="change-${key}-month"]`);
+    };
+    return h("div", { class: "income-changes" },
+      h("div", { class: "card-head" },
+        h("h3", null, "Scheduled changes", info("scheduled changes",
+          "Enter the new net amount per payment. It applies until the next change or the end of this income. Enter 0 to pause it.",
+          "An age means January of the year you reach it. Changes leave your investments alone.")),
+        h("button", { id: "add-change", type: "button", class: "link", onclick: add }, "+ Add change")),
+      changes.map(({ key, change }) => {
+        const remove = () => redrawIncome(form, changes.filter((row) => row.key !== key), "#add-change");
+        return h("div", { class: "income-change" },
+          boundField(`change-${key}`, "From", change?.from ?? { month: "" }, [["month", "In month"], ["age", "At age"]]),
+          h("label", null, "New amount (net)", h("input", { name: `net-${key}`, class: "amount", inputmode: "decimal",
+            required: true, autocomplete: "off", value: change ? inputMoney(change.amount) : "", placeholder: zero })),
+          h("button", { type: "button", class: "link danger",
+            onclick: change ? () => confirmDelete("Delete this income change?", "Save the income to apply the deletion.", remove) : remove },
+            change ? "Delete" : "Remove"));
+      }));
+  }
+
   // The amount, how often, and when it starts and ends: for every expense
   // and income but a state pension and an Altersvorsorgedepot.
   function regularFields() {
+    const amountLabel = kind === "expenses" ? "Amount" : changes.length ? "Initial amount (net)" : "Amount (net)";
     return [
-      h("label", null, kind === "income" ? "Amount (net)" : "Amount", h("input", { name: "amount", class: "amount", inputmode: "decimal", autocomplete: "off", required: true, value: editing ? inputMoney(editing.amount) : "", placeholder: zero })),
+      h("label", null, amountLabel, h("input", { name: "amount", class: "amount", inputmode: "decimal", autocomplete: "off", required: true, value: editing ? inputMoney(editing.amount) : "", placeholder: zero })),
       h("label", null, "Paid every … months",
         h("input", { name: "everyMonths", type: "number", min: 1, max: 120, step: 1, required: true, list: "intervals", value: String(editing?.everyMonths ?? 1) })),
       h("datalist", { id: "intervals" }, INTERVALS.map(([v, label]) => h("option", { value: String(v), label }))),
@@ -2267,8 +2305,19 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
         ? h("div", { class: "check-row" },
             h("label", { class: "check" }, h("input", { type: "checkbox", name: "essential", checked: editing?.essential ?? false }), "Essential"),
             info("Essential", "Needed even on the leanest budget, such as rent, food and insurance.", "Essential expenses count towards minimum and basic living costs, Lean FI and emergency coverage."))
-        : null,
+        : incomeChanges(),
     ];
+  }
+
+  function upcoming(item) {
+    if (!item.changes?.length) return null;
+    const { until } = F.itemWindow(item, birthYear, retirement);
+    const now = thisMonth();
+    return item.changes.toSorted(byStart).map((change) => {
+      const start = F.changeIndex(change, birthYear);
+      if (start <= now || start >= until) return null;
+      return h("div", { class: "sub" }, windowText({ from: change.from, until: null }), " · ", money(change.amount / item.everyMonths), " / month");
+    });
   }
 
   // The amount and how often it is paid are in the form: the list shows
@@ -2276,6 +2325,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   const row = (item) => h("li", { class: [item.id === state.editing[kind] && "editing", item.active === false && "inactive"].filter(Boolean).join(" ") || null },
     h("div", null, item.name, item.essential ? h("span", { class: "badge", title: "Counts for Lean FI" }, "Essential") : null,
       windowText(item) ? h("div", { class: "sub" }, windowText(item)) : null,
+      upcoming(item),
       // Listed apart from their category, so they show it here.
       !active.includes(item) && item.category ? h("div", { class: "sub" }, item.category) : null,
       // A state pension and an Altersvorsorgedepot say how they come about.
@@ -2671,7 +2721,7 @@ function planRow(store, o, months, plan, name) {
     const income = step.changes.find((c) => c.kind === "income" && c.starts);
     if (income) return { text: `+ ${income.name}`, income: true };
     const other = first ? null : step.changes[0];
-    return other ? { text: `${other.name} ${other.starts ? "starts" : "ends"}`, income: false } : null;
+    return other ? { text: `${other.name} ${other.starts === null ? "changes" : other.starts ? "starts" : "ends"}`, income: false } : null;
   };
   // A part of the bar for each amount a month: what the portfolio pays
   // while retired, what is paid in while investing (a planned pay-in change
@@ -3784,7 +3834,7 @@ function payInsCard(store) {
   const retirement = F.retirementIndex(store.settings);
   // In the order they start (payInPlan's), an age without a year of birth
   // last; the latest one that has started is what is paid in this month.
-  const changes = store.payInChanges.map((change) => ({ change, index: F.payInChangeIndex(change, birthYear) }))
+  const changes = store.payInChanges.map((change) => ({ change, index: F.changeIndex(change, birthYear) }))
     .sort((a, b) => (a.index === b.index ? 0 : a.index < b.index ? -1 : 1));
   const current = changes.filter((c) => c.index <= now).at(-1)?.change ?? null;
   const editing = state.editingPayIn === "now" ? "now" : store.payInChanges.find((c) => c.id === state.editingPayIn) ?? null;

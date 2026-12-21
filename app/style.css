@@ -2153,9 +2153,35 @@ label {
   flex: none;
 }
 
-.item-form .check-row {
+.item-form .check-row,
+.income-changes {
   grid-row: 3;
   grid-column: 1 / -1;
+}
+
+.income-changes {
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 10px;
+}
+
+.income-changes .card-head,
+.income-changes h3 {
+  margin: 0;
+}
+
+.income-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 5em;
+  align-items: end;
+  gap: 10px;
+  max-width: 700px;
+  margin-top: 8px;
+}
+
+.income-change > button {
+  align-self: end;
+  height: calc(1.5em + 14px);
 }
 
 /* A state pension: its amount, worked out, where the amount and how often
@@ -2721,6 +2747,7 @@ table.entry th {
   .item-form .bound.from,
   .item-form .bound.until,
   .item-form .check-row,
+  .income-changes,
   .pension-form .pension-amount,
   .pension-form .pension-fields,
   .pension-form .pension-result,
@@ -2731,6 +2758,14 @@ table.entry th {
 
   .pension-form .pension-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .income-change {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .income-change .bound {
+    grid-column: 1 / -1;
   }
 }
 

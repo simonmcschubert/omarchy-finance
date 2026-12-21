@@ -4,7 +4,7 @@
 // Money is stored as whole cents (integers): hundredths of the currency set
 // in settings. Months are "YYYY-MM" strings.
 
-export const VERSION = 25;
+export const VERSION = 26;
 
 export const KINDS = Object.freeze(["expenses", "income"]);
 
@@ -106,7 +106,8 @@ const SETTINGS_KEYS = ["withdrawalRate", "bufferPercent", "currency", "numberFor
 const SETTINGS_KEYS_V19 = SETTINGS_KEYS.filter((key) => key !== "lifeExpectancy");
 const ITEM_KEYS = ["id", "name", "category", "amount", "everyMonths", "from", "until"];
 const EXPENSE_KEYS = [...ITEM_KEYS, "active", "essential"];
-const INCOME_KEYS = [...ITEM_KEYS, "pension", "depot"];
+const INCOME_KEYS_V25 = [...ITEM_KEYS, "pension", "depot"];
+const INCOME_KEYS = [...INCOME_KEYS_V25, "changes"];
 // What a state pension is worked out from, saved so that it can be changed
 // later (statePension()): the Rentenpunkte so far and those still to come
 // while working, the value of a point in cents, the regular age, and what is
@@ -500,10 +501,27 @@ function isBound(value) {
   return false;
 }
 
-// When a planned pay-in change starts: { month: "YYYY-MM" } or { age: whole
+// When an income or pay-in change starts: { month: "YYYY-MM" } or { age: whole
 // years } (January of the year of that age), as a start of an expense.
-function isPayInStart(value) {
+function isChangeStart(value) {
   return isBound(value) && value !== null && !("at" in value);
+}
+
+// Check the saved bounds themselves. Two different bounds can land in the
+// same month after a birth year edit, which must not make a file unreadable.
+function incomeChangesError(item) {
+  if (!Array.isArray(item.changes)) return "Income changes must be a list";
+  if (item.changes.length && (item.category === STATE_PENSION || item.category === DEPOT)) return "Calculated income cannot have scheduled changes";
+  const starts = new Set();
+  for (const change of item.changes) {
+    if (!isObject(change) || !isChangeStart(change.from)) return "Choose a month or age for each change";
+    if (!isCents(change.amount, { min: 0 })) return "Enter a new net amount of 0 or more";
+    if (Object.keys(change).length !== 2) return "Income changes take only a start and an amount";
+    const key = JSON.stringify(change.from);
+    if (starts.has(key)) return "Two income changes start at the same time";
+    starts.add(key);
+  }
+  return null;
 }
 
 // Checks a parsed data file. Returns { ok: true, store } or { ok: false, error }.
@@ -563,6 +581,14 @@ export function parseStore(value) {
       value = { ...value, version: 25, categories, purchases };
     }
     if (isObject(value) && value.version === 24) value = upgradeFromVersion24(value);
+    if (isObject(value) && value.version === 25) {
+      if (!Array.isArray(value.income)) throw new Error("income is not a list");
+      const income = value.income.map((item, i) => {
+        checkKeys(item, INCOME_KEYS_V25, `income[${i}]`);
+        return { ...item, changes: [] };
+      });
+      value = { ...value, version: 26, income };
+    }
     checkKeys(value, STORE_KEYS, "The file");
     if (Number.isInteger(value.version) && value.version > VERSION) {
       throw new Error(`it was saved by a newer version of Finance (file version ${value.version}); reload the page or update Finance`);
@@ -636,7 +662,7 @@ export function parseStore(value) {
         if (kind === "income") {
           if (isObject(item.pension)) checkKeys(item.pension, PENSION_KEYS, `${where}.pension`);
           if (isObject(item.depot)) checkKeys(item.depot, DEPOT_KEYS, `${where}.depot`);
-          const error = pensionError(item) ?? depotError(item);
+          const error = pensionError(item) ?? depotError(item) ?? incomeChangesError(item);
           if (error) throw new Error(`${where}: ${error}`);
         }
       });
@@ -707,7 +733,7 @@ export function parseStore(value) {
       checkKeys(change, PAY_IN_CHANGE_KEYS, where);
       if (!isText(change.id) || change.id === "" || changeIds.has(change.id)) throw new Error(`${where} has a missing or repeated id`);
       changeIds.add(change.id);
-      if (!isPayInStart(change.from)) throw new Error(`${where} from must be a month or an age`);
+      if (!isChangeStart(change.from)) throw new Error(`${where} from must be a month or an age`);
       const start = JSON.stringify(change.from);
       if (starts.has(start)) throw new Error(`${where} starts when another change does`);
       starts.add(start);
@@ -963,6 +989,26 @@ function boundIndex(bound, end, birthYear, retirement) {
   return monthIndex(bound.month) + (end ? 1 : 0);
 }
 
+export function changeIndex(change, birthYear) {
+  return boundIndex(change.from, false, birthYear, Infinity);
+}
+
+// Use the last change that has started, keeping the original amount for
+// the editor. Re-evaluate ages against the current year of birth.
+function incomeAt(item, index, birthYear) {
+  if (!item.changes?.length) return item;
+  let latest = -Infinity;
+  let amount = item.amount;
+  for (const change of item.changes) {
+    const at = changeIndex(change, birthYear);
+    if (at <= index && at >= latest) {
+      latest = at;
+      amount = change.amount;
+    }
+  }
+  return { ...item, amount };
+}
+
 // The months an expense or income counts in, as month indexes: from (the
 // first) and until (the first after the last); -Infinity and Infinity when
 // open.
@@ -1034,7 +1080,11 @@ export function budget(store, index, retirement = retirementIndex(store.settings
     return lists;
   };
   const expenses = sorted(store.expenses);
-  const income = sorted(incomeIn(store, retirement));
+  const income = sorted(incomeIn(store, retirement).map((item) => {
+    if (!item.changes?.length) return item;
+    const { until } = itemWindow(item, settings.birthYear, retirement);
+    return incomeAt(item, Math.min(index, until - 1), settings.birthYear);
+  }));
   const costs = monthlyCosts(store, expenses.now, index >= retirement, false);
   const essential = monthlyCosts(store, expenses.now, index >= retirement, true);
   const incomeMonthly = sum(income.now.map(monthlyAmount));
@@ -1055,7 +1105,7 @@ export function needIn(store, index, retirement, { essential = false, growth } =
   const { birthYear } = store.settings;
   const counts = (item) => countsIn(item, index, birthYear, retirement);
   const expenses = monthlyCosts(store, store.expenses.filter(counts), index >= retirement, essential);
-  const income = sum(incomeIn(store, retirement, growth).filter(counts).map(monthlyAmount));
+  const income = sum(incomeIn(store, retirement, growth).filter(counts).map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
   return Math.max(0, expenses.total - income);
 }
 
@@ -1204,12 +1254,6 @@ function payInAmount(amount, series) {
   return average && { amount: average.average, months: average.months };
 }
 
-// The month index a planned pay-in change starts in: its month, or January
-// of the year of its age (never without a year of birth).
-export function payInChangeIndex(change, birthYear) {
-  return boundIndex(change.from, false, birthYear, Infinity);
-}
-
 // What is paid in month by month after `start` (the latest month with
 // values): the future pay-in (futurePayIn) until the first planned change,
 // then each change's amount (the average pay-in for null) from its month
@@ -1229,7 +1273,7 @@ export function payInChangeIndex(change, birthYear) {
 export function payInPlan(store, series, start) {
   const next = monthIndex(start) + 1;
   const steps = store.payInChanges
-    .map((change) => ({ change, index: payInChangeIndex(change, store.settings.birthYear), ...(payInAmount(change.amount, series) ?? { amount: null, months: null }) }))
+    .map((change) => ({ change, index: changeIndex(change, store.settings.birthYear), ...(payInAmount(change.amount, series) ?? { amount: null, months: null }) }))
     .filter((step) => Number.isFinite(step.index))
     .sort((a, b) => a.index - b.index);
   const started = steps.filter((step) => step.index <= next).at(-1);
@@ -1460,7 +1504,7 @@ export function missingMonths(latest, now = currentMonth()) {
 export const RETURN_SPREAD = 2;
 
 // The months after `retirement` (indexes) in which what the portfolio pays
-// can change: where an expense or income starts or ends.
+// can change: where an expense or income starts or ends, or income changes.
 function changesAfter(store, retirement) {
   const { birthYear } = store.settings;
   const changes = new Set();
@@ -1468,6 +1512,10 @@ function changesAfter(store, retirement) {
     if (item.active === false) continue;
     const { from, until } = itemWindow(item, birthYear, retirement);
     for (const at of [from, until]) if (Number.isFinite(at) && at > retirement) changes.add(at);
+    for (const change of item.changes ?? []) {
+      const at = changeIndex(change, birthYear);
+      if (at > retirement && at > from && at < until) changes.add(at);
+    }
   }
   return [...changes].sort((a, b) => a - b);
 }
@@ -1482,7 +1530,7 @@ export function oneOffsIn(store, index, { out = false, factor = 1 } = {}) {
 
 // The FI number if retirement starts in the month of `index`, in today's
 // money, and how it comes about. What the portfolio pays from the last
-// change on (when the last expense or income starts or ends; the month of
+// change on (the last start, end or change in income amount, the month of
 // `index` without changes) is `long`, a month; it needs that × 12 × the
 // multiple of the withdrawal rate. Until then it pays `extra` on top: each
 // month's amount above `long`, added up, such as a bridge until a pension
@@ -2183,10 +2231,14 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
         .flatMap((item) => {
           const { from: begins, until } = itemWindow(item, birthYear, since);
           const type = store.income.includes(item) ? "income" : "expenses";
-          return begins === index ? [{ name: item.name, kind: type, starts: true }] : until === index ? [{ name: item.name, kind: type, starts: false }] : [];
+          if (begins === index || until === index) return [{ name: item.name, kind: type, starts: begins === index }];
+          if (begins < index && index < until && item.changes?.some((c) => changeIndex(c, birthYear) === index)) {
+            return [{ name: item.name, kind: type, starts: null }];
+          }
+          return [];
         });
       // What the portfolio pays (as forecast() takes it out) and its
-      // share can only change where an expense or income starts or ends.
+      // share can change at starts, ends and new income amounts.
       const steps = [];
       for (const index of [at(from), ...changesAfter(store, since).filter((i) => i > at(from) && i < at(n))]) {
         const b = budget(store, index, since);
@@ -2347,8 +2399,8 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
     // to, amount (a month, as entered: pay-ins as planned, what the
     // portfolio pays in today's money) }; while retired also share (the
     // part of the spending the portfolio pays, the rest coming from
-    // income) and changes (the expenses and income that start or end with
-    // the step: { name, kind: "expenses" | "income", starts }).
+    // income) and changes ({ name, kind, starts } where starts is true
+    // for a start, false for an end and null for a new income amount).
     plans(kind = "nominal") {
       if (plansIn.has(kind)) return plansIn.get(kind);
       const remember = (result) => (plansIn.set(kind, result), result);
@@ -2775,7 +2827,9 @@ export function flatWhatIf(store, flat, now = currentMonth()) {
   const retirement = retirementIndex(store.settings);
   // What they come to in the month `index` (today's money), as the plan
   // counts them while working.
-  const endedIn = (items) => (index) => sum(items.filter((item) => countsIn(item, index, birthYear, retirement) && index >= boundIndex(stopsFrom(item), false, birthYear, retirement)).map(monthlyAmount));
+  const endedIn = (items) => (index) => sum(items
+    .filter((item) => countsIn(item, index, birthYear, retirement) && index >= boundIndex(stopsFrom(item), false, birthYear, retirement))
+    .map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
   const stopped = endedIn(stopping);
   const lost = endedIn(losing);
   // What housing costs more than renting in the month `index`, in the
@@ -2817,7 +2871,8 @@ export function flatWhatIf(store, flat, now = currentMonth()) {
   }
   const income = [
     ...store.income,
-    ...losing.map((item) => ({ ...item, id: `flat-stops-${item.id}`, amount: -item.amount, from: stopsFrom(item) })),
+    ...losing.map((item) => ({ ...item, id: `flat-stops-${item.id}`, amount: -item.amount, from: stopsFrom(item),
+      changes: item.changes?.map((change) => ({ ...change, amount: -change.amount })) })),
   ];
   if (flat.subletting > 0) income.push({ id: "flat-subletting", name: "Subletting", category: "", amount: flat.subletting, everyMonths: 1, from: { month: flat.month }, until: null });
   const events = fromPortfolio > 0
@@ -2853,7 +2908,7 @@ function sortRecords(store, records) {
 // Returns { ok: true, store } or { ok: false, error }.
 // Income without pension or depot inputs gets none.
 export function saveItem(store, kind, item) {
-  if (kind === "income") item = { ...item, pension: item.pension ?? null, depot: item.depot ?? null };
+  if (kind === "income") item = { changes: [], ...item, pension: item.pension ?? null, depot: item.depot ?? null };
   const error = itemError(store, kind, item);
   if (error) return { ok: false, error };
   const next = structuredClone(store);
@@ -2878,8 +2933,19 @@ function itemError(store, kind, item) {
   if (item.from?.at === "retirement" && item.until?.at === "retirement") return "It cannot start and end at retirement";
   if (kind === "expenses" && (typeof item.active !== "boolean" || typeof item.essential !== "boolean")) return "Active and essential must be true or false";
   if (kind === "income") {
-    const error = pensionError(item) ?? depotError(item) ?? depotAccountError(item, store.accounts);
+    const error = pensionError(item) ?? depotError(item) ?? depotAccountError(item, store.accounts) ?? incomeChangesError(item);
     if (error) return error;
+    const { birthYear } = store.settings;
+    const { from, until } = itemWindow(item, birthYear, retirementIndex(store.settings));
+    const starts = new Set();
+    for (const change of item.changes) {
+      const at = changeIndex(change, birthYear);
+      if (!Number.isFinite(at)) return "An age needs your year of birth in Settings";
+      if (starts.has(at)) return "Two income changes start in the same month";
+      starts.add(at);
+      if (item.from?.at !== "retirement" && at <= from) return "A change must come after the income starts";
+      if (at >= until) return "A change must come before the income ends";
+    }
     if (item.category === STATE_PENSION && store.income.some((other) => other.category === STATE_PENSION && other.id !== item.id)) {
       return "There is a state pension already: edit that one";
     }
@@ -3024,7 +3090,7 @@ export function saveMonth(store, month, entries) {
 // or { age }, amount: cents, or null for the average }. Returns { ok, store }
 // or { ok: false, error }.
 export function savePayInChange(store, change) {
-  if (!isPayInStart(change.from)) return { ok: false, error: "Choose a month or an age it starts at" };
+  if (!isChangeStart(change.from)) return { ok: false, error: "Choose a month or an age it starts at" };
   if (change.amount !== null && !isCents(change.amount, { min: 0 })) return { ok: false, error: "Enter an amount of 0 or more" };
   const id = change.id ?? newId();
   const same = JSON.stringify(change.from);
