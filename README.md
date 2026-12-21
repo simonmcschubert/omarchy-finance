@@ -322,29 +322,30 @@ accounts, the net worth.
 
 ![Portfolio: the summary, two invested accounts, cash and a car loan, a one-off column, and the history](docs/portfolio.png)
 
-**Returns**, on the dashboard under the Portfolio history chart, for the
-portfolio and each invested account:
+**Returns**, below Portfolio history, starts on **All time**. Choose
+**1 year** or **3 years** for a period ending in the latest recorded month.
+The same period applies to the account rows. Accounts first entered later
+show their own start month.
 
-- The time-weighted columns estimate how the investments performed this
-  year, over 1, 3 and 5 years and since the start. Finance divides each
-  month's gain by the opening balance plus each payment weighted by the
-  fraction of the month left. It compounds the monthly returns and shows
-  the 3 and 5 year results per year.
-- Money-weighted since the start (the internal rate of return): what your
-  money earned, with when it went in; paying in before a rise makes it
-  higher, before a fall lower.
+- **Total profit** is the closing balance plus withdrawals, minus the
+  starting balance and deposits. Each account starts with its first
+  recorded value, which already includes that month's payments.
+- **Total return** divides profit by the starting balance plus deposits.
+  Withdrawals leave this amount unchanged. If you start with 1.000 €,
+  take out 600 € and have 500 € left, your profit is 100 € and your
+  total return is 10 %. One-offs count as deposits or withdrawals.
+  Finance cannot identify transfers between accounts. Recording a
+  transfer as a withdrawal and a deposit increases the amount paid in
+  for this calculation, even though the portfolio's profit stays the same.
+- **Annual return** estimates the yearly rate earned on your money,
+  taking payment dates into account (money-weighted return). It shows
+  “–” with less than 12 months of history or when no rate can be found.
+  Finance splits regular deposits equally over the saved pay-in dates
+  that fall in the month. It estimates older deposits, withdrawals,
+  recorded one-offs and the opening value of an account added during
+  the period at mid-month.
 
-Since the start, both are a year from 12 months of history on, and over the
-whole time before. Both use the saved pay-in days to estimate when
-regular deposits arrived. Finance splits the recorded amount equally over
-the payment dates in that month. Older deposits, withdrawals, recorded
-one-offs and a newly tracked account's opening value count at mid-month.
-Large payments can distort estimates. A loss when little was invested
-can outweigh later gains in the time-weighted columns even when your
-money earned a positive return. If the estimate implies a loss above 100%
-or a total loss with money still invested, the period shows “–”.
-A column no row has a number for, such as 5 years with a shorter history,
-is left out.
+![Returns with total profit, total return, annual return and the two accounts](docs/returns.png)
 
 **Emergency fund**, at the foot of Net worth on the dashboard: the latest
 values of the emergency-fund accounts ÷ this month's expenses with buffer,

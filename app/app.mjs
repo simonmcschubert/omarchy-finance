@@ -555,6 +555,7 @@ const state = {
   importText: "",
   importPlan: null,
   money: savedMoney(), // "nominal" (the money of each year) | "today"
+  returnMonths: null, // dashboard returns, null for all time
   hideAmounts: savedHidden(), // amounts as dots, for sharing the screen
   settingsTab: "data", // the tab of Settings on show: a key of SETTINGS_TABS
   // On the forecast page: the plan picked, "fi", "coast" or "keep".
@@ -1094,7 +1095,7 @@ function viewDashboard() {
     if (hasPath(m)) parts.push(pathCard());
     parts.push(historyCard(m));
   }
-  const returns = returnsCard(store);
+  const returns = returnsCard(store, m.series);
   if (returns) parts.push(returns);
 
   const breakdown = (kind, total) => {
@@ -2132,38 +2133,93 @@ function portfolioSummary(store) {
   return items.length ? h("dl", { class: "summary" }, items) : null;
 }
 
-// What the portfolio and each invested account returned, time-weighted
-// over several periods and money-weighted since the start, on the
-// dashboard under the chart. A period no row has yet is left out.
-function returnsCard(store) {
-  const series = F.portfolioSeries(store);
+// Returns for the portfolio and each tracked investment account. Changing
+// the period updates just this card, leaving the charts and focus alone.
+function returnsCard(store, series) {
   if (series.length < 2) return null;
-  const invested = store.accounts.filter(isInvested);
-  const rows = [["Portfolio", F.returnsOf(series)]];
-  if (invested.length > 1) {
-    for (const account of invested) {
-      // Up to the portfolio's latest month, so every row covers the same months.
-      const own = F.accountSeries(store, account.id, series.at(-1).month);
-      if (own.length >= 2) rows.push([account.name, F.returnsOf(own)]);
+  const until = series.at(-1).month;
+  const accounts = store.accounts.filter(isInvested);
+  const rows = accounts.length < 2 ? [] : accounts.map((a) => ({
+    name: a.name, series: F.accountSeries(store, a.id, until),
+  })).filter((a) => a.series.length);
+  const body = h("div", { "aria-live": "polite" });
+  const choices = [[12, "1 year"], [36, "3 years"], [null, "All time"]];
+  const buttons = choices.map(([months, label]) => h("button", {
+    class: "seg", type: "button", disabled: months !== null && series.length <= months, onclick: () => show(months),
+  }, label));
+  function show(months) {
+    state.returnMonths = months;
+    for (const [i, button] of buttons.entries()) {
+      const active = choices[i][0] === months;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
     }
+    const result = F.returnSummary(series, months);
+    const paidLabel = months === null ? "Paid in" : "Start + deposits";
+    body.replaceChildren(
+      h("div", { class: "tile-detail" }, monthLabel(result.since), " – ", monthLabel(until)),
+      h("dl", { class: "return-metrics" },
+        returnMetric("Total profit", result.profit, signedMoney, result.withdrawn ? "Includes withdrawals" : months === null ? "Value minus deposits" : "Growth after deposits"),
+        returnMetric("Total return", result.total, signedPercent, `On ${money(result.paid)} invested`),
+        returnMetric("Annual return", result.annual, signedPercent, series.length <= 12 ? "Needs 12 months" : "Money-weighted estimate")),
+      returnBar(result, paidLabel),
+      rows.length ? accountReturns(rows, months, paidLabel, result.since) : "");
   }
-  const cell = (rate) => h("td", { class: "num" }, rate === null ? h("span", { class: "muted" }, "–") : signedPercent(rate));
-  const latestYear = series.at(-1).month.slice(0, 4);
-  const columns = [["ytd", latestYear], ["year", "1 year"], ["three", "3 years, a year"], ["five", "5 years, a year"],
-    ["all", "Since the start"], ["moneyWeighted", "Your money, since the start"]]
-    .filter(([key]) => rows.some(([, r]) => r[key] !== null));
-  if (columns.length === 0) return null;
-  return card(["Returns", info("the returns",
-      "The first columns compound monthly returns. A loss when you had little invested can still outweigh later gains here.",
-      "Your money accounts for how much you invested and when. It can be positive even when Since the start is negative.",
-      "Both since-start figures are annual rates after 12 months and cover the whole period before then. A dash means there is no reliable rate for that period.",
-      ["Regular deposits use the dates in ", settingsLink("data", "Future pay-ins"), ". Older deposits, withdrawals and recorded one-offs use mid-month. Large payments can distort estimates."])],
-    h("p", { class: "muted" }, "Estimated returns · Both figures since the start are annual after 12 months."),
-    h("div", { class: "table-wrap" }, h("table", null,
-      h("thead", null, h("tr", null, h("th", null, ""), columns.map(([, label]) => h("th", { class: "num" }, label)))),
-      h("tbody", null, rows.map(([name, r]) => h("tr", null,
-        h("th", { scope: "row" }, name, h("div", { class: "sub" }, `since ${monthLabel(r.since)}`)),
-        columns.map(([key]) => cell(r[key]))))))));
+  show(state.returnMonths !== null && series.length <= state.returnMonths ? null : state.returnMonths);
+  return h("section", { class: "card returns" },
+    h("div", { class: "card-head" },
+      h("h2", null, "Returns", info("the returns",
+        "Total profit is the closing value plus withdrawals, minus the starting value and deposits. Each account starts with its first recorded balance.",
+        "Total return divides profit by the starting value plus deposits. Withdrawals leave that amount unchanged. One-offs count as deposits or withdrawals.",
+        "Annual return estimates the yearly rate earned on your money, accounting for the timing of payments. A dash means less than a year of history or no reliable rate.",
+        ["Regular deposits use the dates in ", settingsLink("data", "Future pay-ins"), ". Older deposits, withdrawals and recorded one-offs use mid-month."])),
+      h("div", { class: "segmented", role: "group", "aria-label": "Return period" }, buttons)), body);
+}
+
+const returnColor = (value) => value > 0 ? "positive" : value < 0 ? "negative" : "";
+
+function returnMetric(label, value, format, detail) {
+  return h("div", null, h("dt", null, label),
+    h("dd", { class: `tile-value ${returnColor(value)}` }, value === null ? "–" : format(value)),
+    h("dd", { class: "tile-detail" }, detail));
+}
+
+// A gain adds to the money paid in. On a loss, split the money paid in
+// into the amount left (including withdrawals) and the part lost.
+function returnBar({ value, withdrawn, paid, profit }, paidLabel) {
+  const recovered = value + withdrawn;
+  const loss = profit < 0;
+  const parts = [
+    ["invested", loss ? (withdrawn ? "Value + withdrawals" : "Value") : paidLabel, loss ? recovered : paid],
+    [loss ? "negative" : "positive", loss ? "Loss" : "Profit", Math.abs(profit)],
+  ];
+  const bar = h("div", { class: "split", "aria-hidden": "true" });
+  for (const [kind, , amount] of parts) {
+    if (!amount) continue;
+    const part = h("span", { class: `part ${kind}` });
+    part.style.flexGrow = String(100 * amount / Math.max(recovered, paid));
+    bar.append(part);
+  }
+  return h("div", { class: "return-bar" },
+    h("div", { class: "bar-text" }, "Portfolio value", h("strong", null, money(value))),
+    withdrawn ? h("div", { class: "bar-text" }, `Including ${money(withdrawn)} withdrawn`, h("strong", null, money(recovered))) : null,
+    bar,
+    h("div", { class: "bar-text" }, parts.map(([kind, label, amount]) =>
+      h("span", null, h("span", { class: `swatch ${kind}` }), `${label} ${money(amount)}`))));
+}
+
+function accountReturns(rows, months, paidLabel, since) {
+  const cell = (value, format) => h("td", { class: `num ${returnColor(value)}` }, value === null ? "–" : format(value));
+  return h("div", { class: "table-wrap" }, h("table", { "aria-label": "Returns by account" },
+    h("thead", null, h("tr", null, h("th", { scope: "col" }, "Account"),
+      [paidLabel, "Value", "Profit", "Return", "Per year"].map((label) => h("th", { scope: "col", class: "num" }, label)))),
+    h("tbody", null, rows.map(({ name, series }) => {
+      const r = F.returnSummary(series, months);
+      return h("tr", null,
+        h("th", { scope: "row" }, name, r.since > since ? h("div", { class: "sub" }, `since ${monthLabel(r.since)}`) : null),
+        h("td", { class: "num" }, money(r.paid)), h("td", { class: "num" }, money(r.value)),
+        cell(r.profit, signedMoney), cell(r.total, signedPercent), cell(r.annual, signedPercent));
+    }))));
 }
 
 // ---------------------------------------------------------------- forecast
