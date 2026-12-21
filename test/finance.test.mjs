@@ -3642,6 +3642,33 @@ test("purchase intervals up to 25 years and existing short intervals survive a s
   }
 });
 
+test("purchase groups use monthly replacement costs and keep the saved order within each category", () => {
+  const chair = { ...phone, id: "c", name: "Chair", category: "Furniture & Home", quantity: 4, everyMonths: 120, retirementMonths: null };
+  const laptop = { ...phone, id: "l", name: "Laptop", quantity: 2, retirementMonths: 0, essential: false };
+  const items = [chair, phone, laptop];
+  assert.deepEqual(F.purchasesByCategory(items, false), [
+    { category: "Electronics", monthly: 75 * EUR, items: [phone, laptop] },
+    { category: "Furniture & Home", monthly: 20 * EUR, items: [chair] },
+  ]);
+  assert.deepEqual(F.purchasesByCategory(items, true), [
+    { category: "Furniture & Home", monthly: 20 * EUR, items: [chair] },
+    { category: "Electronics", monthly: 10 * EUR, items: [phone, laptop] },
+  ]);
+  assert.deepEqual(items, [chair, phone, laptop]);
+  assert.deepEqual(F.purchasesByCategory([], false), []);
+});
+
+test("moving a purchase swaps neighbors within its category, even when saved rows are interleaved", () => {
+  const sofa = { ...phone, id: "s", category: "Furniture & Home", name: "Sofa" };
+  const laptop = { ...phone, id: "l", name: "Laptop", quantity: 2 };
+  const s = store({ purchases: [phone, sofa, laptop] });
+  const moved = F.movePurchase(s, 0, 2);
+  assert.deepEqual(F.parseStore(moved).store.purchases, [laptop, sofa, phone]);
+  assert.deepEqual(F.purchasesByCategory(moved.purchases, false)[0].items, [laptop, phone]);
+  assert.deepEqual(F.movePurchase(moved, 2, 0), s);
+  assert.equal(F.movePurchase(s, 0, 1), s);
+});
+
 test("moving a purchase preserves its settings and changes only the saved order", () => {
   const laptop = { ...phone, id: "l", name: "Laptop", quantity: 2, essential: false };
   const sofa = { ...phone, id: "s", name: "Sofa", retirementMonths: 0 };

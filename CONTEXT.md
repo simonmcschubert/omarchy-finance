@@ -37,8 +37,10 @@ year after, paid out evenly in today's money until the life expectancy
 A **purchase** is a replacement plan. Multiply the unit price (`amount`) by
 `quantity` and divide by the months between replacements. Quantity defaults
 to 1, including purchases saved before file version 23. Purchase categories
-are independent of regular expense categories and do not affect calculations
-or display order. **Other** is the default for new purchases and those saved
+are independent of regular expense categories and do not affect calculations.
+Like Expenses, Purchases lists categories by monthly total, highest first.
+Within each category, purchases follow their saved order.
+**Other** is the default for new purchases and those saved
 before version 24. Deleting a category moves its purchases to **Other**.
 From each plan's retirement month, `retirementMonths`
 can keep the interval (null), change it or stop replacement (0).

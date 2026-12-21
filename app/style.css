@@ -1840,25 +1840,32 @@ label {
   margin-top: 12px;
 }
 
-.purchase-row {
+.purchase-head {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(130px, 1.25fr) repeat(3, minmax(0, 1fr)) 180px;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  overflow-wrap: anywhere;
+  grid-template-columns: subgrid;
+  padding: 6px 10px 12px;
 }
 
-.purchase-row + .purchase-row {
-  border-top: 1px solid var(--border);
+.purchase-head > :nth-child(2) {
+  padding-left: 10px;
 }
 
-.purchase-head :is(:nth-child(2), :nth-child(5)) {
+.purchase-head :is(:nth-child(3), :nth-child(6)) {
   text-align: right;
 }
 
+.purchase-head > :nth-child(4),
 .purchase-row > :nth-child(3) {
   padding-left: 12px;
+}
+
+.purchase-row {
+  align-items: center;
+}
+
+.purchase-row .num {
+  white-space: normal;
 }
 
 .purchase-row .form-actions {
@@ -1950,8 +1957,20 @@ label {
     grid-column: 1 / -1;
   }
 
-  .purchase-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .expense-tabs svg {
+    display: none;
+  }
+}
+
+@media (width > 960px) {
+  .item-list.purchases {
+    grid-template-columns: 11rem minmax(0, 1fr) 8rem max-content max-content 5rem max-content;
+  }
+}
+
+@media (width <= 960px) {
+  .item-rows > .purchase-row {
+    grid-template-columns: minmax(0, 1fr) fit-content(55%);
     gap: 6px;
   }
 
@@ -1960,28 +1979,36 @@ label {
   }
 
   .purchase-row > :nth-child(4) {
-    grid-column: 1 / -1;
+    text-align: right;
   }
 
   .purchase-row .num.strong {
     text-align: left;
   }
 
-  .purchase-row .form-actions {
-    grid-column: 1 / -1;
-  }
-
-  .purchase-moves {
-    margin-right: auto;
-  }
-
   .purchase-row .narrow {
     display: inline;
   }
 
-  .purchase-head,
-  .expense-tabs svg {
+  .purchase-head {
     display: none;
+  }
+}
+
+@media (max-width: 460px) {
+  .purchase-row > :nth-child(4),
+  .purchase-row .form-actions {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+
+  .purchase-row .num.strong {
+    grid-area: 2 / 2;
+    text-align: right;
+  }
+
+  .purchase-moves {
+    margin-right: auto;
   }
 }
 
@@ -2365,7 +2392,7 @@ th .sub {
   padding-left: 20px;
 }
 
-/* ---- the expense and income list: each group's name and total in a
+/* ---- expense, purchase and income lists: each group's name and total in a
    column of their own, left of its items, so that a group never looks like
    an item. One grid for the whole list, so that amounts and actions line up
    from group to group. */
@@ -2449,7 +2476,6 @@ th .sub {
   font-size: 12px;
 }
 
-.purchase-row .sub,
 .name-list .sub {
   display: block;
   color: color-mix(in srgb, var(--fg) 75%, var(--fg-muted));

@@ -1761,44 +1761,55 @@ function purchaseForm(item) {
     planActions());
 }
 
-function purchaseMoves(item, index) {
-  const { purchases } = state.store;
-  if (purchases.length < 2) return null;
+function purchaseMoves(items, index) {
+  if (items.length < 2) return null;
+  const item = items[index];
+  const id = (direction) => `move-${item.id}-${direction}`;
   const button = (direction, step, path) => {
     const target = index + step;
     const label = `Move ${item.name} ${direction}`;
-    return h("button", { id: `move-${index}-${direction}`, type: "button", title: label, "aria-label": label,
-      disabled: !!state.planEdit || !purchases[target],
+    return h("button", { id: id(direction), type: "button", title: label, "aria-label": label,
+      disabled: !!state.planEdit || !items[target],
       onclick: () => {
-        // Keep focus on the moved item, including at the ends of the list.
-        const next = target === 0 ? "down" : target === purchases.length - 1 ? "up" : direction;
-        state.focus = `#move-${target}-${next}`;
-        commit(F.movePurchase(state.store, index, target));
+        // Keep focus on the moved item, including at the ends of the group.
+        const next = target === 0 ? "down" : target === items.length - 1 ? "up" : direction;
+        state.focus = `#${CSS.escape(id(next))}`;
+        const { purchases } = state.store;
+        commit(F.movePurchase(state.store, purchases.indexOf(item), purchases.indexOf(items[target])));
       } }, icon([path]));
   };
   return h("span", { class: "purchase-moves" },
     button("up", -1, "M5 15l7-7 7 7"), button("down", 1, "M5 9l7 7 7-7"));
 }
 
+// Show the category and its monthly total beside the items, or above them
+// on narrow screens.
+function itemGroup(id, title, total, rows, apart = false) {
+  return h("section", { class: apart ? "item-group apart" : "item-group" },
+    h("div", { class: "item-group-head" }, h("h3", { id }, title), h("div", { class: apart ? "muted" : null }, total)),
+    h("ul", { class: "item-rows", "aria-labelledby": id }, rows));
+}
+
 function purchasesCard(costs, retired) {
   const { purchases, settings } = state.store;
   const afterRetirement = thisMonth() >= F.retirementIndex(settings);
+  const groups = F.purchasesByCategory(purchases, afterRetirement);
+  const row = (item, index, items) => h("li", { class: "purchase-row" },
+    h("span", null, item.name, item.essential ? h("span", { class: "badge" }, "Essential") : null),
+    h("span", { class: "num" }, `${item.quantity} × ${moneyExact(item.amount)}`),
+    h("span", null, h("span", { class: "narrow" }, "Every "), intervalText(item.everyMonths)),
+    h("span", null, h("span", { class: "narrow" }, "In retirement · "), intervalText(item.retirementMonths)),
+    h("span", { class: "num strong" }, money(F.replacementCost(item, afterRetirement)), h("span", { class: "narrow" }, " / mo")),
+    planButtons("purchases", item, purchaseMoves(items, index)));
   const edit = state.planEdit;
   return card(null,
     h("div", { class: "card-head" }, h("h2", null, "Purchases"),
       edit ? null : h("button", { class: "primary", onclick: () => editPlan("purchases") }, "+ Add purchase")),
     h("p", null, "Spread the total price over the months between replacements."),
     edit ? purchaseForm(edit.item) : null,
-    purchases.length ? h("div", { class: "purchases" },
-      h("div", { class: "purchase-row purchase-head" }, ["Item", "Qty × unit price", "Replace every", "In retirement", "Per month"].map((label) => h("span", null, label))),
-      purchases.map((item, index) => h("div", { class: "purchase-row" },
-        h("span", null, item.name, item.essential ? h("span", { class: "badge" }, "Essential") : null,
-          h("span", { class: "sub" }, item.category)),
-        h("span", { class: "num" }, `${item.quantity} × ${moneyExact(item.amount)}`),
-        h("span", null, h("span", { class: "narrow" }, "Every "), intervalText(item.everyMonths)),
-        h("span", null, h("span", { class: "narrow" }, "In retirement · "), intervalText(item.retirementMonths)),
-        h("span", { class: "num strong" }, money(F.replacementCost(item, afterRetirement)), h("span", { class: "narrow" }, " / mo")),
-        planButtons("purchases", item, purchaseMoves(item, index))))) : null,
+    groups.length ? h("div", { class: "item-list purchases" },
+      h("div", { class: "purchase-head" }, ["Category", "Item", "Qty × unit price", "Replace every", "In retirement", "Per month"].map((label) => h("span", null, label))),
+      groups.map((group, i) => itemGroup(`purchases-group-${i + 1}`, group.category, money(group.monthly), group.items.map(row)))) : null,
     h("div", { class: "plan-total" }, `Now ${money(costs.purchases)} / mo`, h("span", null, `In retirement ${money(retired.purchases)} / mo`)));
 }
 
@@ -2185,14 +2196,10 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
         commit(F.deleteItem(store, kind, item.id), `Deleted ${item.name}.`);
       }) }, "Delete")));
 
-  // Each group's name and total in a column of their own, left of its
-  // items, so that a group never looks like an item.
   const groups = [];
   const group = (title, total, list, apart) => {
     const id = `${kind}-group-${groups.length + 1}`;
-    groups.push(h("section", { class: apart ? "item-group apart" : "item-group" },
-      h("div", { class: "item-group-head" }, h("h3", { id }, title), h("div", { class: apart ? "muted" : null }, total)),
-      h("ul", { class: "item-rows", "aria-labelledby": id }, list.map(row))));
+    groups.push(itemGroup(id, title, total, list.map(row), apart));
   };
   for (const g of F.byCategory(active)) group(g.category || "No category", money(g.monthly), g.items, false);
   const apart = (title, list, note) => {
