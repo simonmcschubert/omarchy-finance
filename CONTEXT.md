@@ -65,8 +65,9 @@ costs** add the rest of the regular expenses and purchases, plus the trip
 allowance. **If retired today** uses retirement terms before income. All
 four estimates are monthly, before buffer.
 
-**Inactive**: an expense switched off. It stays in the list but counts
-nowhere. Income is never inactive.
+An **inactive** expense or income stays in the list but counts nowhere.
+Switching it back on restores its schedule. Income in files before
+version 27 starts active.
 
 The **buffer** applies only to the regular expenses included in a calculation.
 Purchases and the trip allowance already have their own estimates.

@@ -299,9 +299,9 @@ changes, edit its amount.
 - **Essential** marks an expense you would pay even on the leanest budget
   (rent, food, insurance). This flag is independent of the category.
   New expenses start with it unchecked.
-- **Deactivate** sets an expense inactive: it stays in the list, under
-  Inactive, but counts nowhere (not in the totals, the FI number or the
-  charts) until **Activate** counts it again.
+- **Deactivate** moves an expense or income item to **Inactive** and
+  excludes it from totals, the FI number, charts and forecasts.
+  **Activate** counts it again with its original dates and scheduled changes.
 
 Three things, for Germany, add what changes when you stop working:
 

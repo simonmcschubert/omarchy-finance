@@ -1534,7 +1534,7 @@ function pensionWorking(inputs, startAge) {
 
 // When the state pension starts: as entered under Income, or the regular
 // age.
-const pensionAge = (store) => store.income.find((item) => item.category === F.STATE_PENSION)?.from?.age ?? F.GERMANY_2026.regularAge;
+const pensionAge = (store) => F.counted(store.income).find((item) => item.category === F.STATE_PENSION)?.from?.age ?? F.GERMANY_2026.regularAge;
 
 // Germany: the Altersvorsorgedepot, income in the built-in category of that
 // name. The Income form shows these fields in place of the amount, how
@@ -2065,8 +2065,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   const items = store[kind];
   const { birthYear } = store.settings;
   const retirement = F.retirementIndex(store.settings);
-  // This month's: what counts, what starts later or has ended, and the
-  // inactive expenses.
+  // What counts this month, starts later, has ended or is inactive.
   const { now: active, later, ended, inactive } = b[kind];
   const editing = items.find((item) => item.id === state.editing[kind]) ?? null;
   const showForm = kind === "income" || editing !== null || state.editing.expenses === "";
@@ -2338,19 +2337,11 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
     h("div", { class: "num" }, money(F.monthlyAmount(item))),
     h("div", { class: "actions" },
       h("button", { type: "button", class: "link", onclick: () => edit(item) }, "Edit"),
-      kind === "expenses"
-        ? h("button", { type: "button", class: "link",
-            title: item.active ? "Keep it in the list, but leave it out of every total and chart" : "Count it again",
-            onclick: () => {
-              const saved = F.saveItem(store, kind, { ...item, active: !item.active });
-              if (!saved.ok) {
-                state.notice = { kind: "error", text: `Not saved: ${saved.error}.` };
-                return render();
-              }
-              commit(saved.store, item.active ? `${item.name} is inactive: it no longer counts.` : `${item.name} is active again.`);
-            } },
-          item.active ? "Deactivate" : "Activate")
-        : null,
+      h("button", { type: "button", class: "link",
+        title: item.active ? "Keep it in the list, but leave it out of every total and chart" : "Count it again",
+        onclick: () => keepingDrafts(() => commit(F.toggleItemActive(store, kind, item.id),
+          item.active ? `${item.name} is inactive: it no longer counts.` : `${item.name} is active again.`)) },
+        item.active ? "Deactivate" : "Activate"),
       h("button", { type: "button", class: "link danger", onclick: () => confirmDelete(`Delete ${item.name}?`, null, () => {
         if (state.editing[kind] === item.id) reset();
         commit(F.deleteItem(store, kind, item.id), `Deleted ${item.name}.`);
@@ -2860,7 +2851,7 @@ function viewForecast() {
       h("li", null, `Expenses rise by ${percentUnit.format(inflation)} inflation a year. Today's money takes it out of the portfolio's values again: what they would buy now.`),
       h("li", null, store.records.length ? `It starts from the portfolio in ${monthLabel(o.start)}, ${money(o.value)}.` : "It starts from 0, as there are no broker values yet."),
       h("li", null, "Planned one-offs count in their month. A plan lasts when money is left at the end of ", settingsLink("data", `your life expectancy, ${lifeExpectancy}`), ".",
-        store.income.some((item) => item.category === F.DEPOT) ? ` Taxes are left out, but for the income tax set on the ${F.DEPOT}.` : " Taxes are left out."),
+        F.counted(store.income).some((item) => item.category === F.DEPOT) ? ` Taxes are left out, but for the income tax set on the ${F.DEPOT}.` : " Taxes are left out."),
       h("li", null, chartAge(store) < lifeExpectancy ? `The bar and the chart go to ${chartAge(store)}. Whether the money lasts is still worked out to ${lifeExpectancy}.` : `The bar and the chart go to ${lifeExpectancy}.`)));
   return h("div", null,
     h("div", { class: "answers-head" }, h("h2", null, "When can you stop?", about), moneySwitch(drawForecast)),
