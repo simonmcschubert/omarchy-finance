@@ -564,8 +564,8 @@ const state = {
   settingsTab: "data", // the tab of Settings on show: a key of SETTINGS_TABS
   // On the forecast page: the plan picked, "fi", "coast" or "keep".
   forecast: { plan: savedPlan() },
-  // On What if: the age picked to stop working at, null until one is.
-  whatIf: { age: null },
+  // What if choices kept only in the open window.
+  whatIf: { age: null, alone: null },
   focus: null, // selector to focus after the next render
   // The lock (server.py, Lock). asking: what waits for the server, "unlock",
   // "on" or "off". lost: a change was refused because Finance had locked.
@@ -778,6 +778,7 @@ function showLocked() {
   state.editingEvent = null;
   state.editingPayIn = null;
   state.renaming = null;
+  state.whatIf.alone = null;
   state.focus = "#unlock";
   render();
 }
@@ -2965,6 +2966,7 @@ function viewWhatIf() {
       card("What if",
         h("p", null, "What stopping at another age, paying in or spending more or less, a one-off, or another return and inflation would change. These need:"),
         h("ul", null, missing)),
+      livingAloneCard(store),
       flatCard());
   }
   return h("div", null,
@@ -2972,6 +2974,7 @@ function viewWhatIf() {
     stopAtCard(store),
     payInCard(store),
     spendCard(store),
+    livingAloneCard(store),
     oneOffCard(store),
     growthCard(store),
     flatCard());
@@ -3300,6 +3303,155 @@ function growthCard(store) {
       h("tbody", null, r.returns.map((growth, k) => h("tr", null,
         h("th", { scope: "row" }, percentUnit.format(growth)),
         r.cells[k].map(cell)))))));
+}
+
+// Living alone uses regular Flatshare income and the pay-in plan. Only
+// the hypothetical savings and comparison choices belong to this card.
+function livingAloneCard(store) {
+  const now = F.currentMonth();
+  const budget = F.budget(store, F.monthIndex(now));
+  const rooms = budget.income.now.filter((item) => item.category === F.FLATSHARE);
+  const rent = rooms.reduce((total, item) => total + F.monthlyAmount(item), 0);
+  const income = h("a", { href: "#income" }, "Income");
+  if (!rent) return card("Living alone",
+    h("p", null, "To compare sharing with living alone, choose Flatshare for the room rent in ", income, ". It needs to count this month."));
+
+  const { birthYear, retirementAge, expectedReturn } = store.settings;
+  const rates = F.growthRates(expectedReturn);
+  const housing = budget.expenses.now.filter((item) => item.category === "Housing").reduce((total, item) => total + F.monthlyAmount(item), 0);
+  const about = info("living alone",
+    ["The net rent comes from active Flatshare payments in ", income, ". The monthly pay-in follows your plan in ", settingsLink("data"), ", including scheduled changes."],
+    "Housing includes current expenses in the Housing category, less the room rent. If that category does not cover the rent or savings, the bars use estimated living costs instead.",
+    "Living alone reduces your pay-in by the rent you lose minus the bills you save. Both follow inflation. Savings count once in months when you would receive rent. In retirement, lower bills reduce the expense buffer too.",
+    "All amounts are in today’s money. Each return has its own dates. The portfolio comparison assumes you work until the month before Keep sharing stops, or until retirement if it never reaches FI earlier.",
+    "Nothing you change here is saved.");
+  const output = h("div", { "aria-live": "polite" });
+  const monthly = h("div", { class: "alone-monthly" });
+  const takeaway = h("p");
+  const draft = state.whatIf.alone;
+  const bills = ["Electricity", "Heat and water", "Household"].map((name, i) =>
+    field(name, h("input", { class: "amount", inputmode: "decimal", autocomplete: "off", placeholder: zero,
+      value: draft?.bills[i] ?? "", oninput: show })));
+  const total = h("span");
+  const savings = h("details", null, h("summary", null, "Lower bills ", total),
+    h("p", null, "How much less would you spend each month on your own?"),
+    h("div", { class: "helper-form" }, bills));
+  const inputs = [...savings.querySelectorAll("input")];
+  const canExtend = rooms.some((item) => item.until?.at === "retirement");
+  const extend = h("input", { type: "checkbox", checked: canExtend && draft?.extend, onchange: show });
+  const wait = h("select", { "aria-label": "Keep sharing for", value: draft?.wait ?? "12", onchange: show },
+    h("option", { value: "12" }, "1 more year"), h("option", { value: "36" }, "3 more years"));
+  let low = draft?.low ?? false;
+  const buttons = [rates.mid, rates.low].map((rate, i) => h("button", {
+    type: "button", onclick: () => { low = i === 1; show(); },
+  }, percentUnit.format(rate)));
+  const comparison = h("div", null,
+    h("div", { class: "card-head alone-head" }, h("h3", null, "When could you stop working?"),
+      h("span", null, "Annual return ", h("span", { class: "segmented", role: "group", "aria-label": "Annual return" }, buttons))),
+    output,
+    canExtend
+      ? h("div", { class: "check-row" }, h("label", { class: "check" }, extend, "Continue flatshare income that would end at retirement")) : null,
+    h("div", { class: "alone-benefit" }, "What if you shared for ", wait, "?", takeaway));
+
+  const reset = () => {
+    for (const el of inputs) el.value = "";
+    savings.open = extend.checked = low = false;
+    wait.value = "12";
+    show();
+  };
+  function show() {
+    buttons.forEach((button, i) => {
+      const active = low === (i === 1);
+      button.className = active ? "seg active" : "seg";
+      button.setAttribute("aria-pressed", String(active));
+    });
+    let saved = 0;
+    for (const input of inputs) {
+      const amount = F.parseMoney(input.value.trim() || "0");
+      if (!amount.ok || amount.cents < 0) {
+        total.textContent = "";
+        monthly.replaceChildren(h("p", { class: "flat-error" }, "Enter a non-negative amount for each saving."));
+        comparison.hidden = true;
+        return;
+      }
+      saved += amount.cents;
+    }
+    total.textContent = money(saved);
+    if (budget.expenses.monthly && saved > budget.expenses.monthly) {
+      monthly.replaceChildren(h("p", { class: "flat-error" }, "Savings exceed your estimated living costs."));
+      comparison.hidden = true;
+      return;
+    }
+    state.whatIf.alone = { bills: inputs.map((input) => input.value), low, extend: extend.checked, wait: wait.value };
+    const r = F.livingAloneWhatIf(store, { savings: saved, low, extend: extend.checked }, now);
+    const amount = Math.abs(r.monthly);
+    const change = r.monthly === 0 ? "change" : r.monthly > 0 ? "more" : "less";
+    const useHousing = housing >= Math.max(r.rent, saved);
+    const costs = useHousing ? housing : budget.expenses.monthly;
+    const label = useHousing ? "Housing" : "Living costs";
+    // Label even a very small pay-in outside the bar, so it remains readable.
+    const split = (name, spent, paid) => {
+      if (costs < r.rent || r.payIn < r.monthly) {
+        return [h("span", { class: "flat-split-label" }, name), h("span", null, `Pay-in ${money(paid)}`)];
+      }
+      const part = (kind, value) => {
+        const el = h("span", { class: kind });
+        el.style.flexGrow = String(Math.max(0, value));
+        return el;
+      };
+      return [h("span", { class: "flat-split-label" }, name),
+        h("div", null, h("div", { class: "alone-labels" }, h("span", null, `${label} ${money(spent)}`), h("span", null, `Pay-in ${money(paid)}`)),
+          h("div", { class: "flat-bar" }, part("housing", spent), part("payin", paid)))];
+    };
+    monthly.replaceChildren(
+      h("div", null, h("strong", null, money(amount)), ` ${change} a month`,
+        h("div", null, `${money(amount * 12)} a year · ${moneyExact(amount * 12 / 365)} a day`),
+        r.payIn < r.monthly ? h("div", { class: "flat-error" }, `${moneyExact(r.monthly - r.payIn)} short this month`) : null),
+      h("div", { class: "flat-split" }, split("Sharing", costs - r.rent, r.payIn), split("Alone", costs - saved, r.alone)));
+    comparison.hidden = !r.rows.length;
+    if (comparison.hidden) return;
+    const reference = r.rows.at(-1);
+    const delay = (row) => row.retires && reference.retires ? F.monthIndex(row.retires) - F.monthIndex(reference.retires) : 0;
+    const max = Math.max(...r.rows.map((row) => Math.abs(delay(row))));
+    const sub = (text) => h("div", { class: "sub" }, text);
+    const row = (item) => {
+      const { months, retires, portfolio, short, runsOut } = item;
+      const name = months === null ? "Keep sharing" : months === 0 ? "Now" : months === 12 ? "In 1 year" : "In 3 years";
+      const delta = delay(item);
+      const bar = h("span", { class: "alone-delay" });
+      if (delta) bar.style.width = `${Math.abs(delta) / max * 100}%`;
+      const years = Math.floor(Math.abs(delta) / 12);
+      const monthsLeft = Math.abs(delta) % 12;
+      const duration = [years ? `${years}y` : "", monthsLeft ? `${monthsLeft}m` : ""].filter(Boolean).join(" ");
+      const later = delta ? `${duration} ${delta > 0 ? "later" : "sooner"}` : "Same";
+      return h("tr", null,
+        h("th", { scope: "row" }, name, months === null ? sub("Reference") : sub(monthLabel(F.addMonths(now, months)))),
+        h("td", null, short ? ["Pay-in too low", sub(`${moneyExact(short.amount)} short in ${monthLabel(short.month)}`)]
+          : retires ? [monthLabel(retires), sub(`Age ${F.ageIn(retires, birthYear)}`), runsOut ? sub(`Empty at ${F.ageIn(runsOut, birthYear)}`) : null] : `Not before ${retirementAge}`),
+        h("td", null, months === null || !retires || !reference.retires ? "–" : later, delta ? bar : null),
+        h("td", { class: "num" }, portfolio === null ? "–" : [money(portfolio), months === null ? null : sub(signedMoney(portfolio - reference.portfolio))]));
+    };
+    output.replaceChildren(h("div", { class: "table-wrap" }, h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Live alone"), h("th", null, "Stop working"), h("th", null, "Extra work"),
+        h("th", { class: "num" }, "Portfolio", sub(monthLabel(r.month))))),
+      h("tbody", null, r.rows.map(row)))));
+    const alone = r.rows[0];
+    const later = r.rows.find((row) => row.months === Number(wait.value));
+    const difference = soonerText(later.retires, alone.retires);
+    if (alone.short || later.short) {
+      takeaway.textContent = "The extra cost exceeds a planned pay-in. Cover the shortfall before comparing retirement dates.";
+    } else {
+      const before = [alone, later].some((row) => (row.retires ?? r.retirement) < F.addMonths(now, later.months));
+      const extra = before ? "You could stop working before then." : later.invested === 0 ? "You’d invest the same amount." :
+        `You’d invest ${money(Math.abs(later.invested))} ${later.invested > 0 ? "more" : "less"} than if you lived alone now.`;
+      takeaway.textContent = [extra, difference === null ? "" : difference === "the same" ? "You could stop working in the same month." : `You could stop working ${difference}.`].join(" ");
+    }
+  }
+  show();
+  return h("section", { class: "card alone" },
+    h("div", { class: "card-head" }, h("h2", null, "Living alone", about), h("button", { type: "button", class: "link", onclick: reset }, "Reset")),
+    h("div", { class: "alone-inputs" }, h("a", { href: "#income" }, `Flatshare income ${money(rent)} a month`), savings),
+    monthly, comparison);
 }
 
 // ---- Buying a flat: a what-if. It compares the plan as it is (renting)
@@ -4095,6 +4247,7 @@ function categoryList(store, kind) {
       if (F.isBuiltIn(kind, name)) {
         fixed = kind === "purchases"
           ? ["New purchases start here. Deleting a purchase category also moves its items here."]
+          : name === F.FLATSHARE ? ["Living alone on What if uses all active income in this category."]
           : ["Its income is worked out from your Rentenpunkte, under Income, so it can't be renamed or deleted.", "Company and private pensions go under a category of your own."];
       }
       return { key: name, name, count, fixed, detail: count ? entries(count) : "not used" };

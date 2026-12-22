@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server  # noqa: E402
 
 STORE = {
-    "version": 27,
+    "version": 28,
     "settings": {
         "withdrawalRate": 4,
         "bufferPercent": 10,
@@ -32,7 +32,7 @@ STORE = {
         "payInsRiseWithInflation": False,
         "coastPayIn": 0,
     },
-    "categories": {"expenses": [], "income": ["Altersvorsorgedepot", "State pension"], "purchases": ["Other"]},
+    "categories": {"expenses": [], "income": ["Altersvorsorgedepot", "Flatshare", "State pension"], "purchases": ["Other"]},
     "expenses": [],
     "income": [],
     "accounts": [],

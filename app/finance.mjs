@@ -4,7 +4,7 @@
 // Money is stored as whole cents (integers): hundredths of the currency set
 // in settings. Months are "YYYY-MM" strings.
 
-export const VERSION = 27;
+export const VERSION = 28;
 
 export const KINDS = Object.freeze(["expenses", "income"]);
 
@@ -63,13 +63,15 @@ export const STATE_PENSION = "State pension";
 // pension. Its income is worked out for each plan from the depot's inputs
 // (the item's depot, depotIncome()).
 export const DEPOT = "Altersvorsorgedepot";
+// Ordinary net income, also used by Living alone on What if.
+export const FLATSHARE = "Flatshare";
 export const OTHER_PURCHASES = "Other";
 
 // What a new data file starts with; categories can be changed in Settings,
 // all but the built-in ones.
 export const STARTER_CATEGORIES = Object.freeze({
   expenses: Object.freeze(["Food", "Health", "Housing", "Insurance", "Leisure", "Subscriptions", "Transport"]),
-  income: Object.freeze([DEPOT, "Side income", STATE_PENSION, "Work"]),
+  income: Object.freeze([DEPOT, FLATSHARE, "Side income", STATE_PENSION, "Work"]),
   purchases: Object.freeze(["Appliances", "Clothing & Shoes", "Electronics", "Fitness", "Furniture & Home",
     "Health", "Transport", "Travel", OTHER_PURCHASES]),
 });
@@ -598,6 +600,17 @@ export function parseStore(value) {
       });
       value = { ...value, version: 27, income };
     }
+    if (isObject(value) && value.version === 27) {
+      // Keep every payment in an existing Flatshare category, whatever
+      // its spelling. Never infer the category from the payment's name.
+      checkCategoryList(value.categories?.income, "income");
+      if (!Array.isArray(value.income)) throw new Error("income is not a list");
+      const old = value.categories.income.find((name) => name.toLowerCase() === FLATSHARE.toLowerCase());
+      const names = value.categories.income.filter((name) => name !== old);
+      const categories = { ...value.categories, income: [...names, FLATSHARE].sort(compareNames) };
+      const income = value.income.map((item) => old && item?.category === old ? { ...item, category: FLATSHARE } : item);
+      value = { ...value, version: 28, categories, income };
+    }
     checkKeys(value, STORE_KEYS, "The file");
     if (Number.isInteger(value.version) && value.version > VERSION) {
       throw new Error(`it was saved by a newer version of Finance (file version ${value.version}); reload the page or update Finance`);
@@ -642,7 +655,7 @@ export function parseStore(value) {
 
     checkKeys(value.categories, CATEGORY_KINDS, "categories");
     for (const kind of CATEGORY_KINDS) checkCategoryList(value.categories[kind], kind);
-    for (const name of [STATE_PENSION, DEPOT]) if (!value.categories.income.includes(name)) throw new Error(`categories.income is missing "${name}"`);
+    for (const name of [STATE_PENSION, DEPOT, FLATSHARE]) if (!value.categories.income.includes(name)) throw new Error(`categories.income is missing "${name}"`);
     if (!value.categories.purchases.includes(OTHER_PURCHASES)) throw new Error(`categories.purchases is missing "${OTHER_PURCHASES}"`);
     checkPlans(value);
 
@@ -2651,6 +2664,84 @@ export function growthWhatIf(store, now = currentMonth()) {
   return { returns, inflations, cells };
 }
 
+// Living alone. Rent and pay-ins are read from the plan. The only amounts
+// supplied by the comparison are the bills saved each month (in total).
+// Keep sharing is the plan as saved, unless income ending at retirement
+// is explicitly extended. Fixed end dates still apply in either case.
+export function livingAloneWhatIf(store, { savings = 0, low = false, extend = false } = {}, now = currentMonth()) {
+  const { birthYear, expectedReturn, inflation } = store.settings;
+  const start = monthIndex(now);
+  const retirement = retirementIndex(store.settings);
+  const income = extend ? store.income.map((item) => item.category === FLATSHARE && item.until?.at === "retirement"
+    ? { ...item, until: null } : item) : store.income;
+  const rooms = counted(income).filter((item) => item.category === FLATSHARE);
+  const rentAt = (index, retired) => sum(rooms
+    .filter((item) => countsIn(item, index, birthYear, retired))
+    .map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
+  const rent = rentAt(start, retirement);
+  if (!rent) return null;
+  const series = portfolioSeries(store);
+  const first = monthIndex(series.at(-1)?.month ?? now);
+  const payIn = payInPlan(store, series, addMonths(now, -1)).at(start);
+  const extra = (index) => {
+    const amount = rentAt(index, retirement);
+    return amount > 0 ? amount - savings : 0;
+  };
+  const monthly = rent - savings;
+  const result = { rent, monthly, payIn, alone: Math.max(0, payIn - monthly), rows: [] };
+  if (birthYear === null || !hasExpenses(store) || start >= retirement || first >= retirement) return result;
+
+  const settings = low ? { ...store.settings, expectedReturn: growthRates(expectedReturn).low } : store.settings;
+  const shared = { ...store, settings, income };
+  const reference = fiOutlook(shared, now, { previousSettings: store.settings });
+  const { retires: stop, runsOut } = reference.stopsWorking();
+  // All portfolios at the same month end, assuming work until then.
+  result.retirement = reference.retirement;
+  const at = monthIndex(stop ?? reference.retirement) - 1;
+  result.month = monthFromIndex(at);
+  const value = (outlook) => outlook.forecast({ money: "today" }).plans.keep.values[at - first];
+
+  // FI and withdrawals use income only for months already retired. In
+  // those months an item ending at retirement is always over, and one
+  // starting at retirement has always begun. Offset the room income in
+  // one schedule, so lower bills (and their buffer) count just once.
+  const changes = changesAfter({ settings, expenses: [], income: rooms }, start);
+  const offset = (index) => {
+    const amount = rentAt(index, start);
+    return amount > 0 ? savings + bufferOn(savings, settings) - amount : 0;
+  };
+  const scenario = (months) => {
+    const move = start + months;
+    const adjustment = {
+      from: { month: monthFromIndex(move) }, until: null, everyMonths: 1, amount: offset(move),
+      changes: changes.filter((index) => index > move).map((index) => ({ from: { month: monthFromIndex(index) }, amount: offset(index) })),
+    };
+    // While working, adjust each month's planned payment, including any
+    // scheduled changes. Flag the first uncovered amount before stopping.
+    let gap = null;
+    const adjust = (index, amount) => {
+      if (index < move) return amount;
+      const left = amount - inflated(extra(index), inflation, index - first);
+      if (left < -0.5 && (!gap || index < gap.index)) gap = { index, amount: deflated(-left, inflation, index - first) };
+      return Math.max(0, left);
+    };
+    const outlook = fiOutlook({ ...shared, income: [...income, adjustment] }, now, { payIn: adjust, previousSettings: store.settings });
+    const { retires, runsOut } = outlook.stopsWorking();
+    const portfolio = value(outlook);
+    const until = retires ? monthIndex(retires) : retirement;
+    const short = gap && gap.index < until ? { month: monthFromIndex(gap.index), amount: gap.amount } : null;
+    return {
+      months, retires: short ? null : retires, runsOut, short,
+      portfolio: gap && gap.index <= at ? null : portfolio,
+      invested: sum(Array.from({ length: months }, (_, i) => start + i > first ? extra(start + i) : 0)),
+    };
+  };
+  result.rows = [scenario(0), scenario(12), scenario(36), {
+    months: null, retires: stop, runsOut, portfolio: value(reference),
+  }];
+  return result;
+}
+
 // ---------------------------------------------------------------- flat
 // Buying a flat, as a what-if: the plan never counts it. The What if page
 // compares the plan as it is (renting) with the plan and the flat.
@@ -3212,7 +3303,7 @@ export function saveCategory(store, kind, oldName, name) {
 // Built-in categories can't be renamed or deleted.
 export function isBuiltIn(kind, name) {
   if (kind === "purchases") return name === OTHER_PURCHASES;
-  return kind === "income" && (name === STATE_PENSION || name === DEPOT);
+  return kind === "income" && (name === STATE_PENSION || name === DEPOT || name === FLATSHARE);
 }
 
 // Purchases always have a category. Expenses and income can have none.

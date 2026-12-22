@@ -102,7 +102,7 @@ Finance window's browser profile. The data file stays.
 - **What if**: what one change would do to your plan, without changing it:
   stopping at an age you pick, paying in or spending more or less, a
   one-off you haven't planned, another return or inflation, and buying a
-  flat. See [What if](#what-if).
+  flat or [living alone](#living-alone). See [What if](#what-if).
 - **Portfolio**: each account's value at the end of each month, and what
   was paid in, under a short summary, with the history. See
   [Portfolio, net worth and returns](#portfolio-net-worth-and-returns).
@@ -296,6 +296,10 @@ changes, edit its amount.
   retirement; new expenses never end. Income from before starts and ends
   ends at retirement, as it was never counted after it; change that for
   income that goes on, such as rent from a flat.
+- **Flatshare** is a built-in income category for room rent after tax.
+  If you already entered the rent under another category, edit that income
+  and choose Flatshare. The amount, dates and scheduled changes stay in
+  place. [Living alone](#living-alone) adds up all active Flatshare payments.
 - **Essential** marks an expense you would pay even on the leanest budget
   (rent, food, insurance). This flag is independent of the category.
   New expenses start with it unchecked.
@@ -612,8 +616,8 @@ Each card changes one thing and compares your plan with it. When balances
 are missing, pay-in, spending, growth and inflation scenarios keep the
 original plan through last month and apply changes from now on. None of them
 changes your plan: the Dashboard and the Forecast stay as they are. Like
-the Forecast, the cards need your year of birth and your expenses; Buying
-a flat works without them, but compares no ages then. Each counts when
+the Forecast, the cards need your year of birth and your expenses. Living
+alone and Buying a flat can compare monthly amounts without them. Each counts when
 you could stop working as the Forecast's Stop working does, at the
 expected return, and with your planned one-offs.
 
@@ -685,6 +689,35 @@ the month. Higher inflation raises the expenses, the FI number and the
 planned one-offs; pay-ins rise with it only when they are set to. Unlike
 the Forecast's band, which keeps the dates of the expected return, each
 return here has its own: when you could stop at it.
+
+#### Living alone
+
+Choose **Flatshare** for your room rent in **Income**. Keep the full
+rent and bills in **Expenses**. The card reads the net rent and your
+pay-in plan, including scheduled changes. Under **Lower bills**, enter
+only what you expect to save each month on electricity, heat and water,
+and household supplies. These estimates stay in the open window.
+
+For example, losing 550 € of rent and saving 70 € on bills costs 480 € a
+month. You would pay in 920 € instead of 1.400 €. The bars show expenses
+in **Housing** less the room rent, or estimated living costs less that rent
+if Housing cannot cover the rent or savings.
+
+Compare living alone now, in one year or in three years with **Keep
+sharing**. Each row shows when you could stop working and the portfolio
+in today's money at the same date, assuming you work until then. That date
+is the end of the last month worked while sharing. If sharing does not
+reach FI early, the comparison runs to the month before the retirement age.
+Switch between the expected return and two percentage points less.
+
+The difference comes out of each planned pay-in while you would receive
+rent. Rent and savings rise with inflation. If a pay-in cannot cover the
+difference, the row shows the first shortfall in place of a retirement date.
+You can try continuing income that would end at retirement. Fixed end
+dates still apply. The last line compares sharing for one or three more
+years directly with living alone now.
+
+![Living alone with 550 € of Flatshare income and 70 € in lower bills](docs/living-alone.png)
 
 #### Buying a flat
 
