@@ -2791,6 +2791,118 @@ table.entry th {
   margin-top: 10px;
 }
 
+/* Living alone on What if. Keep the numbers outside the split so even
+   a pay-in close to zero can be read. */
+.alone-inputs,
+.alone-monthly {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: baseline;
+  gap: 12px 24px;
+}
+
+.alone summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.alone .helper-form {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.alone input.amount {
+  min-width: 0;
+  width: 100%;
+}
+
+.alone-monthly,
+.alone-benefit {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.alone-monthly {
+  align-items: center;
+}
+
+.alone-monthly strong {
+  font-size: 22px;
+  color: var(--fg-strong);
+}
+
+.alone-labels,
+.alone-head {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.alone-labels {
+  font-size: 13px;
+}
+
+.alone .flat-bar {
+  margin-top: 3px;
+  height: 8px;
+}
+
+.alone .flat-bar .payin {
+  background: var(--series-3);
+}
+
+.alone-head {
+  margin: 16px 0 6px;
+}
+
+.alone h3,
+.alone-benefit p {
+  margin: 0;
+}
+
+.alone tbody tr:last-child {
+  background: var(--selection);
+}
+
+.alone td,
+.alone tbody th {
+  vertical-align: middle;
+}
+
+.alone-delay {
+  display: block;
+  background: var(--series-2);
+  margin-top: 4px;
+  height: 7px;
+  border-radius: 3px;
+}
+
+.alone .sub,
+.alone thead th,
+.alone .flat-split-label {
+  color: color-mix(in srgb, var(--fg) 75%, var(--fg-muted));
+}
+
+.alone .check-row,
+.alone-benefit p {
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .alone-inputs,
+  .alone-monthly {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .alone th,
+  .alone td {
+    font-size: 12px;
+    padding: 6px 3px;
+  }
+}
+
 /* Buying a flat on What if: the fields beside a panel of what the flat
    changes, or under it in a narrow window. The fields in two columns, in
    three groups under a heading each, and the expenses it ends as a group

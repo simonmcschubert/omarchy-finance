@@ -20,7 +20,12 @@ the same. Zero pauses income. Changes apply only while the income counts
 and leave the pay-in plan alone. Files before version 26 have no changes.
 The two calculated income categories below cannot have scheduled changes.
 
-**State pension** (`STATE_PENSION`): the built-in income category, which
+**Flatshare** (`FLATSHARE`): a built-in income category for net room rent.
+Its entries are regular income with the usual start, end and scheduled
+changes. Version 28 adds the category, keeping any existing one of that
+name regardless of case.
+
+**State pension** (`STATE_PENSION`): a built-in income category, which
 can't be renamed or deleted, and its income. The amount is worked out from
 Rentenpunkte (`statePension()`), paid every month from the age it starts,
 for good; the inputs it comes from (`pension`) are kept on the item. One
@@ -28,7 +33,7 @@ from before version 19 has none, only its amount. One per file. _Avoid_:
 calling other pensions, such as a company pension, by it: they are
 ordinary income.
 
-**Altersvorsorgedepot** (`DEPOT`): the other built-in income category, and
+**Altersvorsorgedepot** (`DEPOT`): a built-in income category, and
 its income: the German pension depot of 2027, which the state adds
 **Zulagen** to (`depotAllowance()`, `DEPOT_RULES`). Its inputs (`depot`)
 are the pension account that holds it (or none yet), what is paid in a
@@ -256,6 +261,13 @@ even at the low growth.
   prices and both annual trip allowances (`SPENDING_STEPS`), for good, with the income the same: what is
   spent less is paid in while working, what is spent more comes out of
   the pay-in, never below 0.
+- _Living alone_ (`livingAloneWhatIf()`): stop sharing now or after 12 or
+  36 months. For each month with Flatshare income, lose that income and
+  save the lower bills once. While working, adjust the pay-in, reporting
+  any shortfall. In retirement, adjust need including the buffer on the
+  bills saved. Keep sharing follows the plan, with an option to continue
+  income ending at retirement. Compare portfolios in today's money just
+  before Keep sharing stops working, at the same date for all four rows.
 - _A one-off you haven't planned_ (`oneOffWhatIf()`): a one-off that is
   not saved.
 - _Growth and inflation_ (`growthWhatIf()`): the expected return 2 points

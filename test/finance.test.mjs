@@ -87,7 +87,7 @@ const withV20 = (s) => ({
   payInSchedules: [],
   purchases: [], tripAllowance: { annual: 0, retirementAnnual: null }, trips: [],
   settings: { lifeExpectancy: 120, ...s.settings },
-  categories: { ...s.categories, income: [...s.categories.income, F.DEPOT].sort((a, b) => a.localeCompare(b)), purchases: F.STARTER_CATEGORIES.purchases },
+  categories: { ...s.categories, income: [...new Set([...s.categories.income, F.DEPOT, F.FLATSHARE])].sort((a, b) => a.localeCompare(b)), purchases: F.STARTER_CATEGORIES.purchases },
   income: s.income.map((item) => ({ ...item, depot: null, changes: [], active: true })),
 });
 
@@ -97,7 +97,7 @@ function withoutLater({ events, payInChanges, payInSchedules, purchases, trips, 
   const plain = ({ from, until, ...item }) => item;
   return {
     ...s,
-    categories: { expenses: s.categories.expenses, income: s.categories.income.filter((name) => name !== F.STATE_PENSION && name !== F.DEPOT) },
+    categories: { expenses: s.categories.expenses, income: s.categories.income.filter((name) => name !== F.STATE_PENSION && name !== F.DEPOT && name !== F.FLATSHARE) },
     settings: (({ emergencyMonths, futurePayIn, payInsRiseWithInflation, coastPayIn, lifeExpectancy, ...rest }) => rest)(s.settings),
     expenses: s.expenses.map(({ essential, ...item }) => plain(item)),
     income: s.income.map(({ pension, depot, changes, active, ...item }) => plain(item)),
@@ -820,7 +820,7 @@ test("a version 1 file is upgraded: euros, and the categories its items use", ()
   const s = result.store;
   assert.equal(s.version, F.VERSION);
   assert.deepEqual(s.settings, { withdrawalRate: 3.5, bufferPercent: 5, currency: "EUR", numberFormat: "1.000.000,00", expectedReturn: 8, inflation: 3, birthYear: null, retirementAge: 67, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 });
-  assert.deepEqual(s.categories, { expenses: ["Car", "Housing"], income: [F.DEPOT, F.STATE_PENSION, "Work"], purchases: F.STARTER_CATEGORIES.purchases });
+  assert.deepEqual(s.categories, { expenses: ["Car", "Housing"], income: [F.DEPOT, F.FLATSHARE, F.STATE_PENSION, "Work"], purchases: F.STARTER_CATEGORIES.purchases });
   assert.deepEqual(s.expenses.map((e) => e.category), ["Housing", "Housing", "", "Car"]);
   assert.deepEqual(s.expenses.map((e) => e.active), [true, true, true, true], "every expense was active");
   assert.equal(s.income[0].active, true);
@@ -1133,7 +1133,7 @@ test("a version 8 file is upgraded: expenses always count, income until retireme
     version: F.VERSION,
     settings: { ...v8.settings, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 },
     expenses: [{ ...v8.expenses[0], from: null, until: null }],
-    categories: { expenses: [], income: [F.DEPOT, F.STATE_PENSION], purchases: F.STARTER_CATEGORIES.purchases },
+    categories: { expenses: [], income: [F.DEPOT, F.FLATSHARE, F.STATE_PENSION], purchases: F.STARTER_CATEGORIES.purchases },
     income: [{ ...v8.income[0], from: null, until: { at: "retirement" }, pension: null, depot: null, changes: [], active: true }],
     accounts: [],
     events: [],
@@ -1924,7 +1924,7 @@ test("a new store starts with a few categories", () => {
 test("categories: add, rename with their items, delete", () => {
   let s = F.emptyStore();
   s.categories.expenses = ["Housing"];
-  s.categories.income = [F.DEPOT, F.STATE_PENSION, "Work"];
+  s.categories.income = [F.DEPOT, F.FLATSHARE, F.STATE_PENSION, "Work"];
   s = F.saveItem(s, "expenses", { id: "e", name: "Rent", category: "Housing", amount: 100, everyMonths: 1, from: null, until: null, active: true, essential: true }).store;
   s = F.saveItem(s, "income", { id: "i", name: "Salary", category: "Work", amount: 100, everyMonths: 1, from: null, until: { at: "retirement" } }).store;
 
@@ -1953,7 +1953,7 @@ test("categories: add, rename with their items, delete", () => {
 
 test("State pension is a built-in income category: it can't be renamed or deleted", () => {
   const s = F.emptyStore();
-  assert.deepEqual(s.categories.income, [F.DEPOT, "Side income", F.STATE_PENSION, "Work"]);
+  assert.deepEqual(s.categories.income, [F.DEPOT, F.FLATSHARE, "Side income", F.STATE_PENSION, "Work"]);
   assert.deepEqual(F.saveCategory(s, "income", F.STATE_PENSION, "Rente"), { ok: false, error: "State pension is built in: it can't be renamed" });
   assert.deepEqual(F.saveCategory(s, "income", null, "state pension"), { ok: false, error: '"State pension" already exists' });
   assert.deepEqual(F.saveCategory(s, "income", "Work", "State Pension"), { ok: false, error: '"State pension" already exists' });
@@ -1961,7 +1961,7 @@ test("State pension is a built-in income category: it can't be renamed or delete
   assert.equal(F.isBuiltIn("income", F.STATE_PENSION), true);
   assert.equal(F.isBuiltIn("expenses", F.STATE_PENSION), false, "only for income");
   assert.equal(F.saveCategory(s, "expenses", null, F.STATE_PENSION).ok, true, "an expense category of that name is an ordinary one");
-  assert.deepEqual(F.deleteCategory(s, "income", "Work").categories.income, [F.DEPOT, "Side income", F.STATE_PENSION]);
+  assert.deepEqual(F.deleteCategory(s, "income", "Work").categories.income, [F.DEPOT, F.FLATSHARE, "Side income", F.STATE_PENSION]);
   const without = { ...s, categories: { ...s.categories, income: [F.DEPOT, "Work"] } };
   assert.match(F.parseStore(JSON.parse(JSON.stringify(without))).error, /categories.income is missing "State pension"/);
 });
@@ -2048,7 +2048,7 @@ test("a version 18 file is upgraded: the State pension category, and the helper'
     income: [{ ...v18.income[2], name: "Rürup", category: "state pension" }, { ...v18.income[1], category: "Pensions" }],
   });
   assert.equal(own.ok, true, own.error);
-  assert.deepEqual(own.store.categories.income, [F.DEPOT, "Pensions", F.STATE_PENSION]);
+  assert.deepEqual(own.store.categories.income, [F.DEPOT, F.FLATSHARE, "Pensions", F.STATE_PENSION]);
   assert.deepEqual(own.store.income.map((item) => item.category), ["", F.STATE_PENSION]);
   const first = F.parseStore({
     ...v18,
@@ -2803,6 +2803,101 @@ test("fiOutlook payIns: nothing paid in, and nothing to compare", () => {
   assert.equal(outlook({ value: 700000 * EUR, payIn: 1000 * EUR, goal: 600000 * EUR, rate: 5, settings: { birthYear: 1990 } }).payIns(), null);
 });
 
+test("Flatshare is built in from version 28 and keeps existing payments and schedules", () => {
+  const old = store({ version: 27 });
+  old.categories.income = old.categories.income.filter((name) => name !== "Flatshare");
+  const item = { id: "room", name: "Flatshare", category: "Side income", amount: 550 * EUR, everyMonths: 1,
+    from: null, until: null, active: true, pension: null, depot: null, changes: [{ from: { age: 48 }, amount: 600 * EUR }] };
+  old.income = [item];
+  const upgraded = F.parseStore(old).store;
+  assert.ok(upgraded.categories.income.includes("Flatshare"));
+  assert.equal(upgraded.income[0].category, "Side income", "a name is not a category");
+  assert.equal(F.livingAloneWhatIf(upgraded), null);
+  assert.equal(F.saveCategory(upgraded, "income", "Flatshare", "Other").ok, false);
+  assert.equal(F.deleteCategory(upgraded, "income", "Flatshare"), upgraded);
+  assert.equal(F.isBuiltIn("expenses", "Flatshare"), false);
+  old.categories.income.push("flatSHARE");
+  old.income = [item, { ...item, id: "two", active: false }].map((i) => ({ ...i, category: "flatSHARE" }));
+  const migrated = F.parseStore(old).store;
+  assert.deepEqual(migrated.categories.income, upgraded.categories.income);
+  assert.deepEqual(migrated.income, old.income.map((i) => ({ ...i, category: "Flatshare" })));
+  assert.equal(old.income[0].category, "flatSHARE");
+  assert.deepEqual(F.parseStore(migrated), { ok: true, store: migrated });
+  assert.match(F.parseStore({ ...old, version: 28 }).error, /missing "Flatshare"/);
+});
+
+function flatsharePlan() {
+  const s = outlookStore({ value: 180000 * EUR, payIn: 2000 * EUR, goal: 300000 * EUR, settings: { birthYear: 1990 } });
+  s.income = [{ id: "room", name: "Room", category: F.FLATSHARE, amount: 550 * EUR, everyMonths: 1,
+    from: null, until: { at: "retirement" }, active: true, changes: [], pension: null, depot: null }];
+  return s;
+}
+
+test("living alone uses the pay-in plan, compares the same month and leaves the plan alone", () => {
+  const s = flatsharePlan();
+  const original = structuredClone(s);
+  const now = "2026-11";
+  const r = F.livingAloneWhatIf(s, { savings: 70 * EUR }, now);
+  assert.deepEqual([r.rent, r.monthly, r.payIn, r.alone], [550, 480, 2000, 1520].map((n) => n * EUR));
+  assert.equal(r.month, "2031-10", "60 months of the average pay-in until FI");
+  assert.deepEqual(r.rows.map((row) => row.months), [0, 12, 36, null]);
+  for (const [i, wait] of [0, 12, 36, 60].entries()) {
+    const n = wait + Math.ceil((120000 - wait * 2000) / 1520);
+    assert.equal(r.rows[i].retires, F.addMonths(now, n));
+    assert.equal(r.rows[i].portfolio, (300000 - (60 - wait) * 480) * EUR);
+  }
+  assert.equal(r.rows[1].invested, 5760 * EUR);
+  const low = F.livingAloneWhatIf(s, { low: true }, now);
+  assert.ok(low.rows[0].retires > r.rows[0].retires);
+  assert.deepEqual(s, original);
+  s.settings.birthYear = null;
+  assert.deepEqual(F.livingAloneWhatIf(s, {}, now).rows, [], "monthly cost without an age");
+});
+
+test("living alone follows net rent changes, pauses, fixed ends and planned pay-ins from now", () => {
+  const s = flatsharePlan();
+  const room = s.income[0];
+  room.everyMonths = 3;
+  room.changes = [{ from: { month: "2026-11" }, amount: 1500 * EUR }, { from: { month: "2027-03" }, amount: 0 },
+    { from: { month: "2027-05" }, amount: 1800 * EUR }];
+  room.until = { month: "2027-06" };
+  s.income.push({ ...room, id: "inactive", active: false }, { ...room, id: "other", category: "Side income" },
+    { ...room, id: "two", changes: [], amount: 300 * EUR, until: { month: "2027-02" } });
+  s.settings.futurePayIn = 1200 * EUR;
+  s.payInChanges = [{ id: "change", from: { month: "2027-01" }, amount: 1500 * EUR }];
+  // Last balance in October. November and December keep the saved plan.
+  const r = F.livingAloneWhatIf(s, { savings: 80 * EUR }, "2027-01");
+  assert.equal(r.rent, 600 * EUR);
+  assert.equal(r.payIn, 1500 * EUR);
+  assert.equal(r.alone, 980 * EUR);
+  assert.equal(r.rows[1].invested, 4 * 520 * EUR, "bills only once and only during the four months with payments");
+  assert.equal(r.rows[3].portfolio - r.rows[0].portfolio, r.rows[1].invested);
+  assert.equal(r.rows[1].portfolio, r.rows[3].portfolio);
+  assert.equal(r.rows[3].retires, F.fiOutlook(s, "2027-01").stopsWorking().retires);
+  assert.equal(F.livingAloneWhatIf(s, {}, "2027-03"), null);
+});
+
+test("a continuing flatshare reduces retirement need only while sharing, and a shortfall has no FI date", () => {
+  const s = flatsharePlan();
+  const now = "2026-11";
+  s.settings.bufferPercent = 10;
+  s.settings.futurePayIn = 1400 * EUR;
+  const r = F.livingAloneWhatIf(s, { extend: true, savings: 70 * EUR }, now);
+  assert.equal(r.rows[3].retires, now, "the current portfolio already covers 1,100 less 550");
+  assert.equal(r.rows[0].retires, F.addMonths(now, Math.ceil((930 * 1.1 * 300 - 180000) / 920)));
+  s.income[0].until = null;
+  assert.deepEqual(F.livingAloneWhatIf(s, { savings: 70 * EUR }, now), r);
+  s.income[0].until = { at: "retirement" };
+  s.settings.inflation = 3;
+  s.payInChanges = [{ id: "cut", from: { month: "2027-02" }, amount: 400 * EUR }];
+  const gap = F.livingAloneWhatIf(s, {}, now);
+  assert.equal(gap.rows[0].short.month, "2027-02");
+  close(gap.rows[0].short.amount, 550 * EUR - F.deflated(400 * EUR, 3, 4), "shortfall in today's money");
+  assert.equal(gap.rows[0].retires, null);
+  assert.equal(gap.rows[0].portfolio, null);
+  assert.equal(gap.rows[1].short.month, "2027-11");
+});
+
 test("a loan, month by month: what it pays, for how long, and the interest", () => {
   const loan = 280000 * EUR;
   // 3,8 % for 10 years with 2 % repayment at first: 1.353,33 a month. Then
@@ -3456,7 +3551,7 @@ test("a version 19 file is upgraded: the money lasts to 120 as before, and the A
   const result = F.parseStore(v19);
   assert.equal(result.ok, true, result.error);
   assert.equal(result.store.settings.lifeExpectancy, 120);
-  assert.deepEqual(result.store.categories.income, [F.DEPOT, F.STATE_PENSION, "Work"]);
+  assert.deepEqual(result.store.categories.income, [F.DEPOT, F.FLATSHARE, F.STATE_PENSION, "Work"]);
   // Income in a category of that name was entered by hand: it leaves it.
   assert.deepEqual(result.store.income.map((item) => [item.category, item.depot]), [["Work", null], ["", null]]);
   assert.equal(v19.income[1].category, "altersvorsorgedepot", "the parsed value is left alone");
