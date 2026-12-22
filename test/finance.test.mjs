@@ -88,7 +88,7 @@ const withV20 = (s) => ({
   purchases: [], tripAllowance: { annual: 0, retirementAnnual: null }, trips: [],
   settings: { lifeExpectancy: 120, ...s.settings },
   categories: { ...s.categories, income: [...s.categories.income, F.DEPOT].sort((a, b) => a.localeCompare(b)), purchases: F.STARTER_CATEGORIES.purchases },
-  income: s.income.map((item) => ({ ...item, depot: null, changes: [] })),
+  income: s.income.map((item) => ({ ...item, depot: null, changes: [], active: true })),
 });
 
 // An upgraded store without what versions after 7 added, to compare with
@@ -100,7 +100,7 @@ function withoutLater({ events, payInChanges, payInSchedules, purchases, trips, 
     categories: { expenses: s.categories.expenses, income: s.categories.income.filter((name) => name !== F.STATE_PENSION && name !== F.DEPOT) },
     settings: (({ emergencyMonths, futurePayIn, payInsRiseWithInflation, coastPayIn, lifeExpectancy, ...rest }) => rest)(s.settings),
     expenses: s.expenses.map(({ essential, ...item }) => plain(item)),
-    income: s.income.map(({ pension, depot, changes, ...item }) => plain(item)),
+    income: s.income.map(({ pension, depot, changes, active, ...item }) => plain(item)),
     records: s.records.map(({ oneOff, ...record }) => record),
     accounts: s.accounts.map(({ kind, ...account }) => account),
   };
@@ -277,6 +277,28 @@ test("inactive expenses count nowhere until they are active again", () => {
   const again = F.saveItem(s, "expenses", { ...gym, active: true }).store;
   assert.equal(F.metrics(again).baseExpenses, 1050 * EUR);
   assert.equal(s.expenses[1].active, false, "the original is untouched");
+});
+
+test("deactivating income leaves its amounts and schedule intact but excludes it from totals and forecasts", () => {
+  const base = outlookStore({ goal: 300000 * EUR, settings: { birthYear: 1960 } });
+  const rent = { id: "r", name: "Rent", category: "Side income", amount: 300 * EUR, everyMonths: 1, from: null, until: null,
+    changes: [{ from: { month: "2026-10" }, amount: 0 }, { from: { month: "2027-04" }, amount: 600 * EUR }] };
+  const s = F.saveItem(base, "income", rent).store;
+  assert.equal(s.income[0].active, true);
+  const off = F.toggleItemActive(s, "income", rent.id);
+  assert.deepEqual(off.income, [{ ...s.income[0], active: false }]);
+  assert.deepEqual(F.parseStore(JSON.parse(JSON.stringify(off))), { ok: true, store: off });
+  const m = F.metrics(off, "2027-04");
+  assert.equal(m.income, 0);
+  assert.equal(m.budget.income.inactive[0].amount, 600 * EUR);
+  assert.deepEqual(F.fiNumberParts(off, F.monthIndex("2026-11")), F.fiNumberParts(base, F.monthIndex("2026-11")));
+  assert.deepEqual(F.fiOutlook(off, "2026-11").forecast(), F.fiOutlook(base, "2026-11").forecast());
+  const edited = F.saveItem(off, "income", { ...rent, name: "Room rent" }).store;
+  assert.equal(edited.income[0].active, false);
+  const on = F.toggleItemActive(edited, "income", rent.id);
+  assert.equal(F.metrics(on, "2026-09").income, 300 * EUR);
+  assert.equal(F.metrics(on, "2026-11").income, 0);
+  assert.equal(F.metrics(on, "2027-04").income, 600 * EUR);
 });
 
 test("portfolio: accounts keep their last value through gaps", () => {
@@ -561,13 +583,13 @@ test("version 25 income gains an empty schedule and invalid changes are refused"
   const item = { id: "i", name: "Work", category: "Work", amount: 100, everyMonths: 1, from: null, until: null, pension: null, depot: null };
   const old = store({ version: 25, income: [item] });
   const s = F.parseStore(old).store;
-  assert.deepEqual(s.income, [{ ...item, changes: [] }]);
+  assert.deepEqual(s.income, [{ ...item, changes: [], active: true }]);
   assert.equal("changes" in old.income[0], false);
   assert.match(F.parseStore({ ...old, income: s.income }).error, /unknown field "changes"/);
   const c = { from: { month: "2027-04" }, amount: 250 };
   for (const changes of [{}, [null], [c, c], [{ ...c, from: null }], [{ ...c, from: { at: "retirement" } }],
     [{ ...c, amount: -1 }], [{ ...c, amount: 1.5 }], [{ ...c, percent: 5 }]]) {
-    const bad = { ...item, changes };
+    const bad = { ...s.income[0], changes };
     assert.equal(F.saveItem(s, "income", bad).ok, false);
     assert.equal(F.parseStore({ ...s, income: [bad] }).ok, false);
   }
@@ -577,6 +599,17 @@ test("version 25 income gains an empty schedule and invalid changes are refused"
   assert.equal(F.saveItem(F.saveSettings(s, { birthYear: 1960 }), "income", { ...item, until: { at: "retirement" }, changes: [c] }).ok, false);
   assert.equal(F.saveItem(F.saveSettings(s, { birthYear: 1990 }), "income", { ...item,
     changes: [{ ...c, from: { age: 40 } }, { ...c, from: { month: "2030-01" } }] }).ok, false);
+});
+
+test("version 26 income starts active with its scheduled changes", () => {
+  const rent = { id: "r", name: "Rent", category: "", amount: 300 * EUR, everyMonths: 1, from: null, until: null,
+    pension: null, depot: null, changes: [{ from: { month: "2027-04" }, amount: 600 * EUR }] };
+  const old = store({ version: 26, income: [rent] });
+  const s = F.parseStore(old).store;
+  assert.deepEqual(s.income, [{ ...rent, active: true }]);
+  assert.equal("active" in old.income[0], false);
+  assert.match(F.parseStore({ ...old, income: s.income }).error, /unknown field "active"/);
+  assert.match(F.saveItem(s, "income", { ...rent, active: "yes" }).error, /Active must be true or false/);
 });
 
 test("byCategory groups and sorts by monthly total", () => {
@@ -662,7 +695,8 @@ test("parseStore accepts what the app writes and refuses unknown fields", () => 
     [{ ...roundTrip, expenses: [{ ...roundTrip.expenses[0], essential: "yes" }] }, /essential must be true or false/],
     [{ ...roundTrip, expenses: [(({ essential, ...rest }) => rest)(roundTrip.expenses[0])] }, /missing "essential"/],
     [{ ...roundTrip, income: [{ ...roundTrip.income[0], essential: true }] }, /unknown field "essential"/],
-    [{ ...roundTrip, income: [{ ...roundTrip.income[0], active: false }] }, /unknown field "active"/],
+    [{ ...roundTrip, income: [{ ...roundTrip.income[0], active: "yes" }] }, /active must be true or false/],
+    [{ ...roundTrip, income: [(({ active, ...rest }) => rest)(roundTrip.income[0])] }, /missing "active"/],
     [{ ...roundTrip, records: [{ ...roundTrip.records[0], account: "nope" }] }, /unknown account/],
     [{ ...roundTrip, records: [roundTrip.records[0], roundTrip.records[0]] }, /repeats a month/],
     [{ ...roundTrip, records: [{ ...roundTrip.records[0], value: -1 }] }, /value/],
@@ -789,7 +823,7 @@ test("a version 1 file is upgraded: euros, and the categories its items use", ()
   assert.deepEqual(s.categories, { expenses: ["Car", "Housing"], income: [F.DEPOT, F.STATE_PENSION, "Work"], purchases: F.STARTER_CATEGORIES.purchases });
   assert.deepEqual(s.expenses.map((e) => e.category), ["Housing", "Housing", "", "Car"]);
   assert.deepEqual(s.expenses.map((e) => e.active), [true, true, true, true], "every expense was active");
-  assert.equal("active" in s.income[0], false);
+  assert.equal(s.income[0].active, true);
   assert.deepEqual(s.records, v1.records.map((r) => ({ ...r, oneOff: 0 })));
   assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules", "purchases", "tripAllowance", "trips"]);
   assert.equal(v1.expenses[1].category, "housing", "the parsed value is left alone");
@@ -817,7 +851,7 @@ test("a version 2 file is upgraded: every expense is active", () => {
   assert.equal(s.version, F.VERSION);
   assert.deepEqual(s.settings, { ...v2.settings, numberFormat: "1.000.000,00", expectedReturn: 8, inflation: 3, birthYear: null, retirementAge: 67, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 });
   assert.deepEqual(s.expenses, v2.expenses.map((e) => ({ ...e, active: true, essential: false, from: null, until: null })));
-  assert.deepEqual(s.income, v2.income.map((i) => ({ ...i, from: null, until: { at: "retirement" }, pension: null, depot: null, changes: [] })));
+  assert.deepEqual(s.income, v2.income.map((i) => ({ ...i, from: null, until: { at: "retirement" }, pension: null, depot: null, changes: [], active: true })));
   assert.deepEqual(Object.keys(s), ["version", "settings", "categories", "expenses", "income", "accounts", "records", "events", "payInChanges", "flat", "payInSchedules", "purchases", "tripAllowance", "trips"]);
   assert.equal("active" in v2.expenses[0], false, "the parsed value is left alone");
   assert.equal(F.metrics(s).baseExpenses, 100 + 30 / 12);
@@ -1100,7 +1134,7 @@ test("a version 8 file is upgraded: expenses always count, income until retireme
     settings: { ...v8.settings, emergencyMonths: 6, futurePayIn: null, payInsRiseWithInflation: false, coastPayIn: 0, lifeExpectancy: 120 },
     expenses: [{ ...v8.expenses[0], from: null, until: null }],
     categories: { expenses: [], income: [F.DEPOT, F.STATE_PENSION], purchases: F.STARTER_CATEGORIES.purchases },
-    income: [{ ...v8.income[0], from: null, until: { at: "retirement" }, pension: null, depot: null, changes: [] }],
+    income: [{ ...v8.income[0], from: null, until: { at: "retirement" }, pension: null, depot: null, changes: [], active: true }],
     accounts: [],
     events: [],
     payInSchedules: [],
@@ -1937,7 +1971,7 @@ test("a state pension keeps the inputs it is worked out from", () => {
   const inputs = { points: 14.2, morePoints: 15, pointValue: 4252, regularAge: 67, deductions: 12.95 };
   const net = Math.round(F.statePension({ points: 29.2, pointValue: 4252, startAge: 67, regularAge: 67, deductions: 12.95 }).net);
   assert.equal(net, 108080);
-  const pension = { id: "p", name: "Gesetzliche Rente", category: F.STATE_PENSION, amount: net, everyMonths: 1, from: { age: 67 }, until: null, pension: inputs, depot: null, changes: [] };
+  const pension = { id: "p", name: "Gesetzliche Rente", category: F.STATE_PENSION, amount: net, everyMonths: 1, from: { age: 67 }, until: null, pension: inputs, depot: null, changes: [], active: true };
   const saved = F.saveItem(s, "income", pension);
   assert.equal(saved.ok, true, saved.error);
   s = saved.store;
@@ -2818,8 +2852,8 @@ function renting() {
   const expense = (id, name, amount, more = {}) => ({ id, name, category: "", amount: amount * EUR, everyMonths: 1, from: null, until: null, active: true, essential: true, ...more });
   s.expenses = [expense("rent", "Rent, cold", 900), expense("nk", "Nebenkosten", 250), expense("live", "Everything else", 1190),
     expense("hi", "Health insurance", 280, { from: { at: "retirement" }, until: { age: 66 } })];
-  s.income = [{ id: "sal", name: "Salary", category: "", amount: 4200 * EUR, everyMonths: 1, from: null, until: { at: "retirement" }, pension: null, depot: null, changes: [] },
-    { id: "pen", name: "State pension", category: F.STATE_PENSION, amount: 1500 * EUR, everyMonths: 1, from: { age: 67 }, until: null, pension: null, depot: null, changes: [] }];
+  s.income = [{ id: "sal", name: "Salary", category: "", amount: 4200 * EUR, everyMonths: 1, from: null, until: { at: "retirement" }, pension: null, depot: null, changes: [], active: true },
+    { id: "pen", name: "State pension", category: F.STATE_PENSION, amount: 1500 * EUR, everyMonths: 1, from: { age: 67 }, until: null, pension: null, depot: null, changes: [], active: true }];
   return s;
 }
 
@@ -2874,7 +2908,7 @@ test("a version 17 file is upgraded: its flat ends no income", () => {
     settings: (({ lifeExpectancy, ...rest }) => rest)(s.settings),
     categories: { expenses: s.categories.expenses, income: s.categories.income.filter((name) => name !== F.DEPOT) },
   };
-  const income = s.income.map(({ pension, depot, changes, ...item }) => item);
+  const income = s.income.map(({ pension, depot, changes, active, ...item }) => item);
   const v17 = { ...old, version: 17, income, flat: (({ incomeStops, ...rest }) => rest)(FLAT) };
   const result = F.parseStore(v17);
   assert.equal(result.ok, true, result.error);
@@ -3218,7 +3252,7 @@ function depotStore({ depot = {}, item = {}, settings = {} } = {}) {
   s.expenses = [{ id: "e", name: "Everything", category: "", amount: 2000 * EUR, everyMonths: 1, from: null, until: null, active: true, essential: true }];
   s.income = [{
     id: "avd", name: F.DEPOT, category: F.DEPOT, amount: 0, everyMonths: 1, from: { age: 65 }, until: null, pension: null,
-    depot: { account: "d", contribution: 100 * EUR, children: [], costs: 0, tax: 0, ...depot }, changes: [], ...item,
+    depot: { account: "d", contribution: 100 * EUR, children: [], costs: 0, tax: 0, ...depot }, changes: [], active: true, ...item,
   }];
   return s;
 }

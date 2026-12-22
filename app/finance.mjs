@@ -4,7 +4,7 @@
 // Money is stored as whole cents (integers): hundredths of the currency set
 // in settings. Months are "YYYY-MM" strings.
 
-export const VERSION = 26;
+export const VERSION = 27;
 
 export const KINDS = Object.freeze(["expenses", "income"]);
 
@@ -107,7 +107,8 @@ const SETTINGS_KEYS_V19 = SETTINGS_KEYS.filter((key) => key !== "lifeExpectancy"
 const ITEM_KEYS = ["id", "name", "category", "amount", "everyMonths", "from", "until"];
 const EXPENSE_KEYS = [...ITEM_KEYS, "active", "essential"];
 const INCOME_KEYS_V25 = [...ITEM_KEYS, "pension", "depot"];
-const INCOME_KEYS = [...INCOME_KEYS_V25, "changes"];
+const INCOME_KEYS_V26 = [...INCOME_KEYS_V25, "changes"];
+const INCOME_KEYS = [...INCOME_KEYS_V26, "active"];
 // What a state pension is worked out from, saved so that it can be changed
 // later (statePension()): the Rentenpunkte so far and those still to come
 // while working, the value of a point in cents, the regular age, and what is
@@ -589,6 +590,14 @@ export function parseStore(value) {
       });
       value = { ...value, version: 26, income };
     }
+    if (isObject(value) && value.version === 26) {
+      if (!Array.isArray(value.income)) throw new Error("income is not a list");
+      const income = value.income.map((item, i) => {
+        checkKeys(item, INCOME_KEYS_V26, `income[${i}]`);
+        return { ...item, active: true };
+      });
+      value = { ...value, version: 27, income };
+    }
     checkKeys(value, STORE_KEYS, "The file");
     if (Number.isInteger(value.version) && value.version > VERSION) {
       throw new Error(`it was saved by a newer version of Finance (file version ${value.version}); reload the page or update Finance`);
@@ -657,7 +666,7 @@ export function parseStore(value) {
         }
         if (!isBound(item.from)) throw new Error(`${where} from must be null, a month, an age or retirement`);
         if (!isBound(item.until)) throw new Error(`${where} until must be null, a month, an age or retirement`);
-        if (kind === "expenses" && typeof item.active !== "boolean") throw new Error(`${where} active must be true or false`);
+        if (typeof item.active !== "boolean") throw new Error(`${where} active must be true or false`);
         if (kind === "expenses" && typeof item.essential !== "boolean") throw new Error(`${where} essential must be true or false`);
         if (kind === "income") {
           if (isObject(item.pension)) checkKeys(item.pension, PENSION_KEYS, `${where}.pension`);
@@ -1021,7 +1030,7 @@ export function itemWindow(item, birthYear, retirement) {
 
 // Where an expense or income stands in the month of `index` when retirement
 // starts in the month of `retirement`: "now" (it counts), "later" (it
-// starts after), "ended", or "inactive" (an expense switched off, which
+// starts after), "ended", or "inactive" (an item switched off, which
 // counts nowhere).
 function statusIn(item, index, birthYear, retirement) {
   if (item.active === false) return "inactive";
@@ -1067,7 +1076,7 @@ function monthlyCosts(store, items, retired, essential) {
 //     stand (statusIn), in the store's order; monthly: those that count,
 //     without the buffer; buffer; total: with it; essential: { regular
 //     (minimum living costs), monthly (basic living costs), total (with buffer) } },
-//   income: { now, later, ended, inactive (always empty), monthly },
+//   income: { now, later, ended, inactive, monthly },
 //   need: what the portfolio pays when retired then: the total less the
 //     income, never below 0,
 //   essentialNeed: the same for the essential expenses only (Lean FI),
@@ -1109,9 +1118,7 @@ export function needIn(store, index, retirement, { essential = false, growth } =
   return Math.max(0, expenses.total - income);
 }
 
-// The items that count. An inactive expense stays in the list but counts
-// nowhere: not in totals, the FI number or the charts. Income has no
-// inactive items.
+// Inactive items stay in the list but count nowhere.
 export function counted(items) {
   return items.filter((item) => item.active !== false);
 }
@@ -2906,13 +2913,15 @@ function sortRecords(store, records) {
 // Adds an expense or income item, or changes the one with its id. Checks the
 // item as parseStore does, and that it does not start and end at retirement.
 // Returns { ok: true, store } or { ok: false, error }.
-// Income without pension or depot inputs gets none.
+// Income starts active and keeps its status when edited.
 export function saveItem(store, kind, item) {
-  if (kind === "income") item = { changes: [], ...item, pension: item.pension ?? null, depot: item.depot ?? null };
+  const at = store[kind].findIndex((existing) => existing.id === item.id);
+  if (kind === "income") {
+    item = { active: store.income[at]?.active ?? true, changes: [], ...item, pension: item.pension ?? null, depot: item.depot ?? null };
+  }
   const error = itemError(store, kind, item);
   if (error) return { ok: false, error };
   const next = structuredClone(store);
-  const at = next[kind].findIndex((existing) => existing.id === item.id);
   if (at === -1) next[kind].push({ ...item });
   else next[kind][at] = { ...item };
   // A flat can't end an Altersvorsorgedepot: income that becomes one isn't
@@ -2931,7 +2940,8 @@ function itemError(store, kind, item) {
   if (!isBound(item.from)) return "Choose when it starts";
   if (!isBound(item.until)) return "Choose when it ends";
   if (item.from?.at === "retirement" && item.until?.at === "retirement") return "It cannot start and end at retirement";
-  if (kind === "expenses" && (typeof item.active !== "boolean" || typeof item.essential !== "boolean")) return "Active and essential must be true or false";
+  if (typeof item.active !== "boolean") return "Active must be true or false";
+  if (kind === "expenses" && typeof item.essential !== "boolean") return "Essential must be true or false";
   if (kind === "income") {
     const error = pensionError(item) ?? depotError(item) ?? depotAccountError(item, store.accounts) ?? incomeChangesError(item);
     if (error) return error;
@@ -3024,6 +3034,13 @@ export function movePurchase(store, from, to) {
   group.splice(target, 0, item);
   let i = 0;
   return { ...store, purchases: purchases.map((other) => sameCategory(other) ? group[i++] : other) };
+}
+
+// Toggle the stored item by id. A budget row may show a scheduled amount
+// or a calculated payout in place of the original amount.
+export function toggleItemActive(store, kind, id) {
+  const items = store[kind].map((item) => item.id === id ? { ...item, active: !item.active } : item);
+  return { ...store, [kind]: items };
 }
 
 export function deleteItem(store, kind, id) {
