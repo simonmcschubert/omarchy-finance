@@ -703,19 +703,27 @@ month. You would pay in 920 € instead of 1.400 €. The bars show expenses
 in **Housing** less the room rent, or estimated living costs less that rent
 if Housing cannot cover the rent or savings.
 
-Compare living alone now, in one year or in three years with **Keep
-sharing**. Each row shows when you could stop working and the portfolio
-in today's money at the same date, assuming you work until then. That date
-is the end of the last month worked while sharing. If sharing does not
-reach FI early, the comparison runs to the month before the retirement age.
+The comparison starts with the first pay-in you can still change, just
+like **Pay in more or less**. If you've already entered this month's
+portfolio balance, the bars use next month's planned pay-in and room rent.
+The one- and three-year options count 12 and 36 months from that same point.
+
+Compare those three dates with **Keep sharing**. Each row shows when
+you could stop working. To compare portfolios, the app assumes you work
+until the same date in each scenario and shows the value in today's money.
+That date is the end of the last month worked while sharing. If sharing
+does not reach FI early, the comparison runs to the month before retirement.
 Switch between the expected return and two percentage points less.
 
 The difference comes out of each planned pay-in while you would receive
-rent. Rent and savings rise with inflation. If a pay-in cannot cover the
-difference, the row shows the first shortfall in place of a retirement date.
+rent. Rent and savings rise with inflation. If your planned pay-in stays
+fixed, the extra cost grows and you invest less over time. That can mean
+working longer than the row for the same starting amount in **Pay in more
+or less**. If a pay-in cannot cover the difference, the row shows the
+first shortfall in place of a retirement date.
 You can try continuing income that would end at retirement. Fixed end
 dates still apply. The last line compares sharing for one or three more
-years directly with living alone now.
+years directly with living alone from the first projected month.
 
 ![Living alone with 550 € of Flatshare income and 70 € in lower bills](docs/living-alone.png)
 

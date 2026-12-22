@@ -261,8 +261,10 @@ even at the low growth.
   prices and both annual trip allowances (`SPENDING_STEPS`), for good, with the income the same: what is
   spent less is paid in while working, what is spent more comes out of
   the pay-in, never below 0.
-- _Living alone_ (`livingAloneWhatIf()`): stop sharing now or after 12 or
-  36 months. For each month with Flatshare income, lose that income and
+- _Living alone_ (`livingAloneWhatIf()`): stop sharing at the first
+  projected pay-in or 12 or 36 months later. As in Pay in more or less,
+  `whatIfStart()` takes the later of this month and the month after the
+  opening balance. For each month with Flatshare income, lose that income and
   save the lower bills once. While working, adjust the pay-in, reporting
   any shortfall. In retirement, adjust need including the buffer on the
   bills saved. Keep sharing follows the plan, with an option to continue

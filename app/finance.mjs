@@ -2520,10 +2520,10 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       if (!Number.isFinite(retirement) || retired) return null;
       const mean = averagePayIn(series);
       const average = Math.max(0, Math.round(mean?.average ?? 0));
-      if (run({ payIn: average }).plans.fi.fiMonth === monthFromIndex(Math.max(first, nowIndex - 1))) return null;
+      const from = monthIndex(whatIfStart(start, now));
+      if (run({ payIn: average }).plans.fi.fiMonth === monthFromIndex(from - 1)) return null;
       // What the plan pays in every month before retirement, or null when
       // that changes. With no month left, as the average's row.
-      const from = Math.max(first + 1, nowIndex);
       const current = plan.at(from);
       const same = from >= retirement ? average
         : plan.changes.every((step) => step.index <= from || step.index >= retirement || plan.at(step.index) === current) ? current : null;
@@ -2548,6 +2548,12 @@ export const PAY_IN_STEPS = Array.from({ length: 13 }, (_, i) => i * 250 * 100);
 // The What if page: each what-if changes one thing, works out the plan with
 // it, and compares that with the plan as it is. None of them changes the
 // plan. Buying a flat (below) is one too.
+
+// The first pay-in a what-if can change. The forecast starts with the
+// closing balance of its first month, and keeps the plan for past gaps.
+export function whatIfStart(forecastStart, now) {
+  return forecastStart < now ? now : addMonths(forecastStart, 1);
+}
 
 // The Forecast and What if draw their plans only up to the end of the
 // year of this age (or of the life expectancy when that comes first),
@@ -2670,7 +2676,10 @@ export function growthWhatIf(store, now = currentMonth()) {
 // is explicitly extended. Fixed end dates still apply in either case.
 export function livingAloneWhatIf(store, { savings = 0, low = false, extend = false } = {}, now = currentMonth()) {
   const { birthYear, expectedReturn, inflation } = store.settings;
-  const start = monthIndex(now);
+  const series = portfolioSeries(store);
+  const latest = series.at(-1)?.month ?? now;
+  const first = monthIndex(latest);
+  const start = monthIndex(whatIfStart(latest, now));
   const retirement = retirementIndex(store.settings);
   const income = extend ? store.income.map((item) => item.category === FLATSHARE && item.until?.at === "retirement"
     ? { ...item, until: null } : item) : store.income;
@@ -2680,16 +2689,14 @@ export function livingAloneWhatIf(store, { savings = 0, low = false, extend = fa
     .map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
   const rent = rentAt(start, retirement);
   if (!rent) return null;
-  const series = portfolioSeries(store);
-  const first = monthIndex(series.at(-1)?.month ?? now);
-  const payIn = payInPlan(store, series, addMonths(now, -1)).at(start);
+  const payIn = payInPlan(store, series, latest).at(start);
   const extra = (index) => {
     const amount = rentAt(index, retirement);
     return amount > 0 ? amount - savings : 0;
   };
   const monthly = rent - savings;
   const result = { rent, monthly, payIn, alone: Math.max(0, payIn - monthly), rows: [] };
-  if (birthYear === null || !hasExpenses(store) || start >= retirement || first >= retirement) return result;
+  if (birthYear === null || !hasExpenses(store) || start >= retirement) return result;
 
   const settings = low ? { ...store.settings, expectedReturn: growthRates(expectedReturn).low } : store.settings;
   const shared = { ...store, settings, income };
@@ -2733,7 +2740,7 @@ export function livingAloneWhatIf(store, { savings = 0, low = false, extend = fa
     return {
       months, retires: short ? null : retires, runsOut, short,
       portfolio: gap && gap.index <= at ? null : portfolio,
-      invested: sum(Array.from({ length: months }, (_, i) => start + i > first ? extra(start + i) : 0)),
+      invested: sum(Array.from({ length: months }, (_, i) => extra(start + i))),
     };
   };
   result.rows = [scenario(0), scenario(12), scenario(36), {

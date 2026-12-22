@@ -2881,6 +2881,7 @@ table.entry th {
 
 .alone .sub,
 .alone thead th,
+.alone .flat-split-note,
 .alone .flat-split-label {
   color: color-mix(in srgb, var(--fg) 75%, var(--fg-muted));
 }

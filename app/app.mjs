@@ -3309,19 +3309,20 @@ function growthCard(store) {
 // the hypothetical savings and comparison choices belong to this card.
 function livingAloneCard(store) {
   const now = F.currentMonth();
-  const budget = F.budget(store, F.monthIndex(now));
+  const from = F.whatIfStart(outlook(store).start, now);
+  const budget = F.budget(store, F.monthIndex(from));
   const rooms = budget.income.now.filter((item) => item.category === F.FLATSHARE);
   const rent = rooms.reduce((total, item) => total + F.monthlyAmount(item), 0);
   const income = h("a", { href: "#income" }, "Income");
   if (!rent) return card("Living alone",
-    h("p", null, "To compare sharing with living alone, choose Flatshare for the room rent in ", income, ". It needs to count this month."));
+    h("p", null, "To compare sharing with living alone, choose Flatshare for the room rent in ", income, `. It needs to count in ${monthLabel(from)}.`));
 
-  const { birthYear, retirementAge, expectedReturn } = store.settings;
+  const { birthYear, retirementAge, expectedReturn, inflation, payInsRiseWithInflation } = store.settings;
   const rates = F.growthRates(expectedReturn);
   const housing = budget.expenses.now.filter((item) => item.category === "Housing").reduce((total, item) => total + F.monthlyAmount(item), 0);
   const about = info("living alone",
     ["The net rent comes from active Flatshare payments in ", income, ". The monthly pay-in follows your plan in ", settingsLink("data"), ", including scheduled changes."],
-    "Housing includes current expenses in the Housing category, less the room rent. If that category does not cover the rent or savings, the bars use estimated living costs instead.",
+    "The bars use the first month you can still change, as in Pay in more or less. Housing includes expenses in the Housing category, less the room rent. If that category does not cover the rent or savings, the bars use estimated living costs instead.",
     "Living alone reduces your pay-in by the rent you lose minus the bills you save. Both follow inflation. Savings count once in months when you would receive rent. In retirement, lower bills reduce the expense buffer too.",
     "All amounts are in today’s money. Each return has its own dates. The portfolio comparison assumes you work until the month before Keep sharing stops, or until retirement if it never reaches FI earlier.",
     "Nothing you change here is saved.");
@@ -3406,8 +3407,12 @@ function livingAloneCard(store) {
     monthly.replaceChildren(
       h("div", null, h("strong", null, money(amount)), ` ${change} a month`,
         h("div", null, `${money(amount * 12)} a year · ${moneyExact(amount * 12 / 365)} a day`),
-        r.payIn < r.monthly ? h("div", { class: "flat-error" }, `${moneyExact(r.monthly - r.payIn)} short this month`) : null),
-      h("div", { class: "flat-split" }, split("Sharing", costs - r.rent, r.payIn), split("Alone", costs - saved, r.alone)));
+        r.payIn < r.monthly ? h("div", { class: "flat-error" }, `${moneyExact(r.monthly - r.payIn)} short in ${monthLabel(from)}`) : null),
+      h("div", { class: "flat-split" },
+        h("h3", null, `${monthLabel(from)} at today's prices`),
+        split("Sharing", costs - r.rent, r.payIn), split("Alone", costs - saved, r.alone),
+        inflation > 0 && !payInsRiseWithInflation && r.monthly > 0
+          ? h("div", { class: "flat-split-note" }, `The extra cost rises with inflation (${percentUnit.format(inflation)} a year). Planned pay-ins don't.`) : null));
     comparison.hidden = !r.rows.length;
     if (comparison.hidden) return;
     const reference = r.rows.at(-1);
@@ -3416,7 +3421,8 @@ function livingAloneCard(store) {
     const sub = (text) => h("div", { class: "sub" }, text);
     const row = (item) => {
       const { months, retires, portfolio, short, runsOut } = item;
-      const name = months === null ? "Keep sharing" : months === 0 ? "Now" : months === 12 ? "In 1 year" : "In 3 years";
+      const first = from === now ? "Now" : "First month";
+      const name = months === null ? "Keep sharing" : months === 0 ? first : months === 12 ? "In 1 year" : "In 3 years";
       const delta = delay(item);
       const bar = h("span", { class: "alone-delay" });
       if (delta) bar.style.width = `${Math.abs(delta) / max * 100}%`;
@@ -3425,7 +3431,7 @@ function livingAloneCard(store) {
       const duration = [years ? `${years}y` : "", monthsLeft ? `${monthsLeft}m` : ""].filter(Boolean).join(" ");
       const later = delta ? `${duration} ${delta > 0 ? "later" : "sooner"}` : "Same";
       return h("tr", null,
-        h("th", { scope: "row" }, name, months === null ? sub("Reference") : sub(monthLabel(F.addMonths(now, months)))),
+        h("th", { scope: "row" }, name, months === null ? sub("Reference") : sub(monthLabel(F.addMonths(from, months)))),
         h("td", null, short ? ["Pay-in too low", sub(`${moneyExact(short.amount)} short in ${monthLabel(short.month)}`)]
           : retires ? [monthLabel(retires), sub(`Age ${F.ageIn(retires, birthYear)}`), runsOut ? sub(`Empty at ${F.ageIn(runsOut, birthYear)}`) : null] : `Not before ${retirementAge}`),
         h("td", null, months === null || !retires || !reference.retires ? "–" : later, delta ? bar : null),
@@ -3441,9 +3447,10 @@ function livingAloneCard(store) {
     if (alone.short || later.short) {
       takeaway.textContent = "The extra cost exceeds a planned pay-in. Cover the shortfall before comparing retirement dates.";
     } else {
-      const before = [alone, later].some((row) => (row.retires ?? r.retirement) < F.addMonths(now, later.months));
+      const before = [alone, later].some((row) => (row.retires ?? r.retirement) < F.addMonths(from, later.months));
+      const when = from === now ? "now" : `from ${monthLabel(from)}`;
       const extra = before ? "You could stop working before then." : later.invested === 0 ? "You’d invest the same amount." :
-        `You’d invest ${money(Math.abs(later.invested))} ${later.invested > 0 ? "more" : "less"} than if you lived alone now.`;
+        `You’d invest ${money(Math.abs(later.invested))} ${later.invested > 0 ? "more" : "less"} than if you lived alone ${when}.`;
       takeaway.textContent = [extra, difference === null ? "" : difference === "the same" ? "You could stop working in the same month." : `You could stop working ${difference}.`].join(" ");
     }
   }
