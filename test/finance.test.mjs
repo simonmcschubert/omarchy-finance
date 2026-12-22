@@ -2854,6 +2854,43 @@ test("living alone uses the pay-in plan, compares the same month and leaves the 
   assert.deepEqual(F.livingAloneWhatIf(s, {}, now).rows, [], "monthly cost without an age");
 });
 
+test("living alone and pay-in scenarios start together when this month's balance is recorded", () => {
+  const s = flatsharePlan();
+  const now = "2026-10"; // Already recorded. November's plan replaces the previous average.
+  s.payInChanges = [{ id: "cut", from: { month: "2026-11" }, amount: 1500 * EUR }];
+  s.income[0].changes = [{ from: { month: "2026-11" }, amount: 600 * EUR }];
+  const payments = F.fiOutlook(s, now).payIns();
+  const r = F.livingAloneWhatIf(s, { savings: 100 * EUR }, now);
+  assert.equal(payments.average, 2000 * EUR);
+  assert.equal(r.payIn, payments.rows.find((row) => row.plan).amount);
+  assert.equal(r.rent, 600 * EUR);
+  assert.equal(r.alone, 1000 * EUR);
+  assert.equal(r.rows[0].retires, payments.rows.find((row) => row.amount === r.alone).retires);
+  assert.equal(r.rows[3].retires, payments.rows.find((row) => row.plan).retires);
+  for (const row of r.rows.slice(1, 3)) {
+    assert.equal(row.invested, row.months * 500 * EUR);
+    assert.equal(row.portfolio - r.rows[0].portfolio, row.invested);
+  }
+  s.income[0].until = { month: now };
+  assert.equal(F.livingAloneWhatIf(s, {}, now), null, "no lost rent after the last recorded balance");
+});
+
+test("living alone matches the same starting pay-in when contributions rise with inflation", () => {
+  const s = flatsharePlan();
+  const now = "2026-10";
+  s.settings.inflation = 3;
+  s.settings.expectedReturn = 6;
+  s.settings.futurePayIn = 1500 * EUR;
+  for (const rises of [false, true]) {
+    s.settings.payInsRiseWithInflation = rises;
+    const r = F.livingAloneWhatIf(s, { savings: 50 * EUR }, now);
+    const sameAmount = F.fiOutlook(s, now).payIns().rows.find((row) => row.amount === r.alone);
+    assert.ok(r.rows[0].retires && sameAmount.retires);
+    if (rises) assert.equal(r.rows[0].retires, sameAmount.retires);
+    else assert.ok(r.rows[0].retires > sameAmount.retires, "the rent gap rises but the planned pay-in stays fixed");
+  }
+});
+
 test("living alone follows net rent changes, pauses, fixed ends and planned pay-ins from now", () => {
   const s = flatsharePlan();
   const room = s.income[0];
