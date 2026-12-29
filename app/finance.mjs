@@ -1122,13 +1122,14 @@ export function budget(store, index, retirement = retirementIndex(store.settings
 // budget(store, index, retirement).need, or .essentialNeed with essential,
 // without the lists: the projections ask for it month after month. An
 // Altersvorsorgedepot grows by `growth` % a year (the expected return by
-// default), as budget() has it.
-export function needIn(store, index, retirement, { essential = false, growth } = {}) {
+// default), as budget() has it. With minimum (Barebones FI), only the
+// minimum living costs less the income: no purchases, trips or buffer.
+export function needIn(store, index, retirement, { essential = false, minimum = false, growth } = {}) {
   const { birthYear } = store.settings;
   const counts = (item) => countsIn(item, index, birthYear, retirement);
-  const expenses = monthlyCosts(store, store.expenses.filter(counts), index >= retirement, essential);
+  const expenses = monthlyCosts(store, store.expenses.filter(counts), index >= retirement, essential || minimum);
   const income = sum(incomeIn(store, retirement, growth).filter(counts).map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
-  return Math.max(0, expenses.total - income);
+  return Math.max(0, (minimum ? expenses.regular : expenses.total) - income);
 }
 
 // Inactive items stay in the list but count nowhere.
@@ -1555,15 +1556,15 @@ export function oneOffsIn(store, index, { out = false, factor = 1 } = {}) {
 // multiple of the withdrawal rate. Until then it pays `extra` on top: each
 // month's amount above `long`, added up, such as a bridge until a pension
 // starts. Never more than paying the highest monthly amount for good.
-// essential: Lean FI's.
+// essential: Lean FI's; minimum: Barebones FI's.
 // Returns { fiNumber, long, extra, from (the month index of the last
 // change, or `index`) }.
-export function fiNumberParts(store, index, { essential = false } = {}) {
+export function fiNumberParts(store, index, { essential = false, minimum = false } = {}) {
   const cache = fiCache(store);
-  const key = `${index} ${essential}`;
+  const key = `${index} ${essential} ${minimum}`;
   if (cache.has(key)) return cache.get(key);
   const months = 12 * (100 / store.settings.withdrawalRate);
-  const need = (at) => needIn(store, at, index, { essential });
+  const need = (at) => needIn(store, at, index, { essential, minimum });
   const changes = changesAfter(store, index);
   const from = changes.at(-1) ?? index;
   const long = need(from);
@@ -2176,8 +2177,8 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
   const rates = growthRates(expectedReturn);
   const retirement = retirementIndex(store.settings);
   const retired = first >= retirement;
-  const goal = (essential) => (index) => fiNumberIn(store, Math.max(index, nowIndex), { essential });
-  const fiNumber = goal(false)(first + 1);
+  const goal = (options) => (index) => fiNumberIn(store, Math.max(index, nowIndex), options);
+  const fiNumber = goal({})(first + 1);
 
   // What the portfolio pays in a month, retired from `from`, at `growth`
   // ("low", "mid" or "high", for an Altersvorsorgedepot): the same in
@@ -2195,8 +2196,8 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
   const plansIn = new Map();
   // payIn, when given, replaces the pay-in plan from now on
   // (whole cents, rising with inflation as the plan's amounts do).
-  const run = ({ essential = false, growth = "mid", coastContribution = 0, fixed = null, payIn: flat = null } = {}) => {
-    const key = `${essential} ${growth} ${coastContribution} ${fixed?.coast} ${fixed?.fi} ${flat}`;
+  const run = ({ essential = false, minimum = false, growth = "mid", coastContribution = 0, fixed = null, payIn: flat = null } = {}) => {
+    const key = `${essential} ${minimum} ${growth} ${coastContribution} ${fixed?.coast} ${fixed?.fi} ${flat}`;
     if (!runs.has(key)) {
       runs.set(key, forecast({
         start, value, birthYear, retirementAge, lifeExpectancy, inflation, coastContribution, fixed,
@@ -2204,7 +2205,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
         contribution: (index) => flat === null || index < nowIndex || index <= first ? paidIn(index) : flat * (rises ? prices(index) : 1),
         growth: rates[growth],
         need: need(growth),
-        goal: goal(essential),
+        goal: goal({ essential, minimum }),
         oneOffs: (index, factor) => oneOffsIn(store, index, { factor }),
         takenOut: (index, factor) => oneOffsIn(store, index, { out: true, factor }),
       }));
@@ -2310,12 +2311,13 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
     retired,
     fiNumber,
 
-    // At the expected return: { coast, lean, fi }. Coast FI is null
-    // without a year of birth, once retired, or without an FI number; Lean
-    // FI without essential expenses. Each is { fiNumber, progress: the
-    // portfolio ÷ that, month: when it is reached (null if not before
-    // retirement, or within MAX_PROJECTION_MONTHS), months: from start (0:
-    // reached) }; progress, month and months are null without a portfolio,
+    // At the expected return: { coast, barebones, lean, fi }. Coast FI is
+    // null without a year of birth, once retired, or without an FI number;
+    // Lean FI without essential expenses or purchases; Barebones FI without
+    // essential expenses, or when it needs as much as Lean FI. Each is
+    // { fiNumber, progress: the portfolio ÷ that, month: when it is reached
+    // (null if not before retirement, or within MAX_PROJECTION_MONTHS),
+    // months: from start (0: reached) }; progress, month and months are null without a portfolio,
     // or with an FI number of 0 (nothing to reach). Coast FI's fiNumber is
     // what the portfolio needs at start (forecast's coastNumber, which no
     // pay-in lowers, planned or one-off), and it has fiAtRetirement, the FI
@@ -2338,10 +2340,14 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
         months: known && month !== null ? monthIndex(month) - first : null,
         fiAtRetirement: main.fiAtRetirement,
       });
-      const essential = store.expenses.some((item) => item.active !== false && item.essential) || store.purchases.some((item) => item.essential && item.retirementMonths !== 0);
+      const regular = store.expenses.some((item) => item.active !== false && item.essential);
+      const essential = regular || store.purchases.some((item) => item.essential && item.retirementMonths !== 0);
+      const lean = essential ? milestone(goal({ essential })(first + 1), run({ essential })) : null;
+      const minimum = goal({ minimum: true })(first + 1);
       return {
         coast: main.coastNumber === null || !(fiNumber > 0) ? null : coast(main.coastNumber),
-        lean: essential ? milestone(goal(true)(first + 1), run({ essential: true })) : null,
+        barebones: regular && minimum < lean.fiNumber ? milestone(minimum, run({ minimum: true })) : null,
+        lean,
         fi: milestone(fiNumber, main),
       };
     },
