@@ -12,6 +12,9 @@ _Avoid_: cost, bill, salary for income in general.
 **Starts** and **Ends**: when an expense or income counts. A start is now, at
 retirement, at an age or in a month. An end is never, at retirement, at an
 age or after a month. Ages and retirement mean January of their year.
+Income can also end on a date (`until: { date }`, from version 29), its last
+day: its last month counts by the day (`incomeAt()`). Plans show no step of
+their own for that month.
 
 **Scheduled income change** (`income[].changes`) sets a new net amount per
 payment from a month or an age. `incomeAt()` uses the latest change that
