@@ -1141,9 +1141,10 @@ function viewDashboard() {
 }
 
 // The milestones on the way to FI, a row each, in the order the portfolio
-// reaches them: Coast FI (with a year of birth, before retirement), Lean FI
-// (with essential expenses) and FI. Each says what the portfolio needs, how
-// much of it it has, and when it gets there, as the Forecast counts.
+// reaches them: Coast FI (with a year of birth, before retirement),
+// Barebones FI and Lean FI (with essential expenses) and FI. Each
+// says what the portfolio needs, how much of it it has, and when it gets
+// there, as the Forecast counts.
 function milestonesCard(m) {
   const store = state.store;
   const { withdrawalRate, expectedReturn, birthYear, retirementAge } = store.settings;
@@ -1157,7 +1158,7 @@ function milestonesCard(m) {
       h("p", { class: "muted" }, h("a", { href: "#expenses" }, store.expenses.length ? "All expenses are inactive" : "Add expenses"), ", for the FI number."));
   }
 
-  const { coast, lean, fi } = o.milestones();
+  const { coast, barebones, lean, fi } = o.milestones();
   // Not reached before retirement, or within 100 years without one.
   const never = o.retirement ? `Not before ${retirementAge}` : "Over 100 years";
   const multiple = plain.format(m.multiple);
@@ -1169,6 +1170,9 @@ function milestonesCard(m) {
         store.settings.coastPayIn > 0
           ? ["The ", h("a", { href: "#forecast" }, "Forecast"), `'s Stop investing pays in ${money(store.settings.coastPayIn)} a month after it, as set in `, settingsLink("data"), "."]
           : ["As the ", h("a", { href: "#forecast" }, "Forecast"), "'s Stop investing counts it."]] },
+    barebones && { name: "Barebones FI", what: "essential regular expenses only", number: barebones.fiNumber, progress: barebones.progress, months: barebones.months, never,
+      about: ["The bare minimum: the portfolio pays only the regular expenses marked Essential, without the safety buffer, purchases or trips.",
+        "It is a floor, not a plan: nothing is set aside to replace what breaks. Lean FI includes that."] },
     lean && { name: "Lean FI", what: "essential expenses and purchases", number: lean.fiNumber, progress: lean.progress, months: lean.months, never,
       about: ["Lean FI uses the same calculation as FI with only expenses and purchases marked Essential. It includes replacements because the budget has to last.",
         ["Mark them on the ", h("a", { href: "#expenses" }, "Expenses"), " page."]] },
@@ -2304,7 +2308,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
       kind === "expenses"
         ? h("div", { class: "check-row" },
             h("label", { class: "check" }, h("input", { type: "checkbox", name: "essential", checked: editing?.essential ?? false }), "Essential"),
-            info("Essential", "Needed even on the leanest budget, such as rent, food and insurance.", "Essential expenses count towards minimum and basic living costs, Lean FI and emergency coverage."))
+            info("Essential", "Needed even on the leanest budget, such as rent, food and insurance.", "Essential expenses count towards minimum and basic living costs, Barebones FI, Lean FI and emergency coverage."))
         : incomeChanges(),
     ];
   }
@@ -2323,7 +2327,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   // The amount and how often it is paid are in the form: the list shows
   // what each counts a month.
   const row = (item) => h("li", { class: [item.id === state.editing[kind] && "editing", item.active === false && "inactive"].filter(Boolean).join(" ") || null },
-    h("div", null, item.name, item.essential ? h("span", { class: "badge", title: "Counts for Lean FI" }, "Essential") : null,
+    h("div", null, item.name, item.essential ? h("span", { class: "badge", title: "Counts for Barebones FI and Lean FI" }, "Essential") : null,
       windowText(item) ? h("div", { class: "sub" }, windowText(item)) : null,
       upcoming(item),
       // Listed apart from their category, so they show it here.
