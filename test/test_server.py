@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server  # noqa: E402
 
 STORE = {
-    "version": 28,
+    "version": 29,
     "settings": {
         "withdrawalRate": 4,
         "bufferPercent": 10,

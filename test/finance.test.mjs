@@ -579,6 +579,47 @@ test("income changes after retirement count in the bridge and forecast at the pa
   assert.deepEqual(steps[1].changes, [{ name: "Rent", kind: "income", starts: null }]);
 });
 
+test("income that ends on a date counts its last month by the day", () => {
+  const s = outlookStore({ goal: 300000 * EUR, settings: { birthYear: 1960, retirementAge: 67 } });
+  const item = { id: "i", name: "Contract", category: "Work", amount: 300 * EUR, everyMonths: 1, from: null, until: { date: "2027-06-15" },
+    changes: [{ from: { month: "2027-04" }, amount: 600 * EUR }] };
+  const saved = F.saveItem(s, "income", item);
+  assert.equal(saved.ok, true, saved.error);
+  const plan = saved.store;
+  assert.deepEqual(F.parseStore(JSON.parse(JSON.stringify(plan))), { ok: true, store: plan });
+  for (const [month, amount] of [["2027-03", 300], ["2027-05", 600], ["2027-06", 300], ["2027-07", 0]]) {
+    assert.equal(F.metrics(plan, month).income, amount * EUR, month);
+  }
+  assert.equal(F.budget(plan, F.monthIndex("2027-07")).income.ended[0].amount, 600 * EUR, "the full amount once ended");
+  // The bridge while retired: 5 months of 400 or 700 €, 700 € in June.
+  const jan = F.monthIndex("2027-01");
+  assert.deepEqual([4, 5, 6].map((n) => F.needIn(s, jan + n, jan) - F.needIn(plan, jan + n, jan)), [600, 300, 0].map((n) => n * EUR));
+  const late = (until) => F.fiNumberIn({ ...s, income: [{ ...plan.income[0], changes: [], until, from: null },
+    { ...plan.income[0], id: "p", amount: 500 * EUR, changes: [], from: { month: "2027-09" }, until: null }] }, jan);
+  assert.equal(late({ month: "2027-05" }) - late({ date: "2027-06-15" }), 150 * EUR, "half a month less to bridge");
+  assert.equal(late({ date: "2027-06-30" }), late({ month: "2027-06" }), "the last day is the whole month");
+  // One step where it ends, none for the month in part.
+  const steps = F.fiOutlook(plan, "2026-11").plans("today").plans.find((p) => p.key === "keep").phases.at(-1).steps;
+  assert.deepEqual(steps.map((step) => step.amount), [700, 400, 1000].map((n) => n * EUR));
+  assert.deepEqual(steps.at(-1).changes, [{ name: "Contract", kind: "income", starts: false }]);
+});
+
+test("only the end of an income takes a date, and it must be a real one", () => {
+  const item = { id: "i", name: "Work", category: "Work", amount: 100, everyMonths: 1, from: null, until: { date: "2028-02-29" }, active: true, pension: null, depot: null, changes: [] };
+  const s = store({ income: [item] });
+  assert.equal(F.parseStore(s).ok, true);
+  for (const bad of [{ until: { date: "2027-02-29" } }, { until: { date: "15.06.2027" } }, { until: { date: null } },
+    { until: { date: "2027-06-15", month: "2027-06" } }, { from: { date: "2027-06-15" } }, { changes: [{ from: { date: "2027-06-15" }, amount: 1 }] }]) {
+    assert.equal(F.parseStore({ ...s, income: [{ ...item, ...bad }] }).ok, false, JSON.stringify(bad));
+    assert.equal(F.saveItem(s, "income", { ...item, ...bad }).ok, false, JSON.stringify(bad));
+  }
+  const expense = { id: "e", name: "Rent", category: "", amount: 100, everyMonths: 1, from: null, until: { date: "2027-06-15" }, active: true, essential: false };
+  assert.equal(F.saveItem(s, "expenses", expense).ok, false);
+  assert.match(F.parseStore({ ...s, expenses: [expense] }).error, /until must be/);
+  const old = { ...s, version: 28, income: [{ ...item, until: { month: "2027-06" } }] };
+  assert.deepEqual(F.parseStore(old).store, { ...old, version: F.VERSION });
+});
+
 test("version 25 income gains an empty schedule and invalid changes are refused", () => {
   const item = { id: "i", name: "Work", category: "Work", amount: 100, everyMonths: 1, from: null, until: null, pension: null, depot: null };
   const old = store({ version: 25, income: [item] });

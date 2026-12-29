@@ -287,15 +287,18 @@ changes, edit its amount.
   follow their own calculations.
 
 - **Starts** now, at retirement, at an age or in a month, and **ends**
-  never, at retirement, at an age or after a month: childcare from August
-  2027 until July 2031, health insurance from retirement until 67, a state
-  pension from 67, a salary until retirement. It counts only in its
-  months: what does not count this month is listed under Later or Ended,
+  never, at retirement, at an age or after a month (income also on a
+  date): childcare from August 2027 until July 2031, health insurance
+  from retirement until 67, a state pension from 67, a salary until
+  retirement. It counts only in its months: what does not count this month is listed under Later or Ended,
   and is left out of the totals. In the forecast, retirement is each plan's
   own (for Retire at FI, the month after FI). New income ends at
   retirement; new expenses never end. Income from before starts and ends
   ends at retirement, as it was never counted after it; change that for
   income that goes on, such as rent from a flat.
+- **Ends: On date** is the last day an income counts. Its last month
+  counts by the day: a salary of 3.000 € that ends on 15 June 2027 counts
+  1.500 € in June.
 - **Flatshare** is a built-in income category for room rent after tax.
   If you already entered the rent under another category, edit that income
   and choose Flatshare. The amount, dates and scheduled changes stay in

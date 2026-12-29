@@ -4,7 +4,7 @@
 // Money is stored as whole cents (integers): hundredths of the currency set
 // in settings. Months are "YYYY-MM" strings.
 
-export const VERSION = 28;
+export const VERSION = 29;
 
 export const KINDS = Object.freeze(["expenses", "income"]);
 
@@ -492,8 +492,9 @@ function upgradeFromVersion10(value) {
 
 // A start or end of an expense or income: null (always), { at: "retirement" },
 // { age: whole years } (January of the year of that age) or { month:
-// "YYYY-MM" } (a start's first month, an end's last month).
-function isBound(value) {
+// "YYYY-MM" } (a start's first month, an end's last month). The end of an
+// income (`dated`) may also be { date: "YYYY-MM-DD" }, its last day.
+function isBound(value, dated = false) {
   if (value === null) return true;
   if (!isObject(value)) return false;
   const keys = Object.keys(value);
@@ -501,6 +502,7 @@ function isBound(value) {
   if (keys[0] === "at") return value.at === "retirement";
   if (keys[0] === "age") return isWholeIn(value.age, AGES);
   if (keys[0] === "month") return isMonth(value.month);
+  if (keys[0] === "date") return dated && typeof value.date === "string" && parseDate(value.date) === value.date;
   return false;
 }
 
@@ -611,6 +613,8 @@ export function parseStore(value) {
       const income = value.income.map((item) => old && item?.category === old ? { ...item, category: FLATSHARE } : item);
       value = { ...value, version: 28, categories, income };
     }
+    // Version 28 had no income that ends on a date.
+    if (isObject(value) && value.version === 28) value = { ...value, version: 29 };
     checkKeys(value, STORE_KEYS, "The file");
     if (Number.isInteger(value.version) && value.version > VERSION) {
       throw new Error(`it was saved by a newer version of Finance (file version ${value.version}); reload the page or update Finance`);
@@ -678,7 +682,7 @@ export function parseStore(value) {
           throw new Error(`${where} everyMonths must be a whole number from 1 to 120`);
         }
         if (!isBound(item.from)) throw new Error(`${where} from must be null, a month, an age or retirement`);
-        if (!isBound(item.until)) throw new Error(`${where} until must be null, a month, an age or retirement`);
+        if (!isBound(item.until, kind === "income")) throw new Error(`${where} until must be null, a month, an age or retirement${kind === "income" ? ", or a date" : ""}`);
         if (typeof item.active !== "boolean") throw new Error(`${where} active must be true or false`);
         if (kind === "expenses" && typeof item.essential !== "boolean") throw new Error(`${where} essential must be true or false`);
         if (kind === "income") {
@@ -1002,22 +1006,34 @@ export function retirementIndex({ birthYear, retirementAge }) {
 
 // The month index a start or end falls on, where `retirement` is the month
 // index retirement starts in. A start is the first month that counts; an
-// end the first month that no longer does (the month after an end month).
+// end the first month that no longer does (the month after an end month, or
+// after the month of an end date, which counts in part: incomeAt).
 // An age without a year of birth is never reached.
 function boundIndex(bound, end, birthYear, retirement) {
   if (bound === null) return end ? Infinity : -Infinity;
   if (bound.at === "retirement") return retirement;
   if ("age" in bound) return birthYear == null ? Infinity : (birthYear + bound.age) * 12;
-  return monthIndex(bound.month) + (end ? 1 : 0);
+  return monthIndex(bound.month ?? bound.date) + (end ? 1 : 0);
 }
 
 export function changeIndex(change, birthYear) {
   return boundIndex(change.from, false, birthYear, Infinity);
 }
 
+// An income that ends on a date counts only its days in its last month:
+// ending on 15 June, half of June's amount.
+function lastDaysOf(item, index) {
+  const date = item.until?.date;
+  if (!date || monthIndex(date) !== index) return item;
+  return { ...item, amount: (item.amount * Number(date.slice(8))) / daysInMonth(date.slice(0, 7)) };
+}
+
+// What an income that counts in the month of `index` pays in it.
+const incomeAt = (item, index, birthYear) => lastDaysOf(scheduledAt(item, index, birthYear), index);
+
 // Use the last change that has started, keeping the original amount for
 // the editor. Re-evaluate ages against the current year of birth.
-function incomeAt(item, index, birthYear) {
+function scheduledAt(item, index, birthYear) {
   if (!item.changes?.length) return item;
   let latest = -Infinity;
   let amount = item.amount;
@@ -1103,9 +1119,9 @@ export function budget(store, index, retirement = retirementIndex(store.settings
   };
   const expenses = sorted(store.expenses);
   const income = sorted(incomeIn(store, retirement).map((item) => {
-    if (!item.changes?.length) return item;
+    // One that has ended keeps its last full amount in the list.
     const { until } = itemWindow(item, settings.birthYear, retirement);
-    return incomeAt(item, Math.min(index, until - 1), settings.birthYear);
+    return lastDaysOf(scheduledAt(item, Math.min(index, until - 1), settings.birthYear), index);
   }));
   const costs = monthlyCosts(store, expenses.now, index >= retirement, false);
   const essential = monthlyCosts(store, expenses.now, index >= retirement, true);
@@ -1526,13 +1542,14 @@ export const RETURN_SPREAD = 2;
 
 // The months after `retirement` (indexes) in which what the portfolio pays
 // can change: where an expense or income starts or ends, or income changes.
-function changesAfter(store, retirement) {
+// With `parts`, also the last month of an income that ends on a date.
+function changesAfter(store, retirement, { parts = false } = {}) {
   const { birthYear } = store.settings;
   const changes = new Set();
   for (const item of [...store.expenses, ...store.income]) {
     if (item.active === false) continue;
     const { from, until } = itemWindow(item, birthYear, retirement);
-    for (const at of [from, until]) if (Number.isFinite(at) && at > retirement) changes.add(at);
+    for (const at of [from, until, ...(parts && item.until?.date ? [until - 1] : [])]) if (Number.isFinite(at) && at > retirement) changes.add(at);
     for (const change of item.changes ?? []) {
       const at = changeIndex(change, birthYear);
       if (at > retirement && at > from && at < until) changes.add(at);
@@ -1565,7 +1582,7 @@ export function fiNumberParts(store, index, { essential = false, minimum = false
   if (cache.has(key)) return cache.get(key);
   const months = 12 * (100 / store.settings.withdrawalRate);
   const need = (at) => needIn(store, at, index, { essential, minimum });
-  const changes = changesAfter(store, index);
+  const changes = changesAfter(store, index, { parts: true });
   const from = changes.at(-1) ?? index;
   const long = need(from);
   let extra = 0;
@@ -2718,7 +2735,7 @@ export function livingAloneWhatIf(store, { savings = 0, low = false, extend = fa
   // those months an item ending at retirement is always over, and one
   // starting at retirement has always begun. Offset the room income in
   // one schedule, so lower bills (and their buffer) count just once.
-  const changes = changesAfter({ settings, expenses: [], income: rooms }, start);
+  const changes = changesAfter({ settings, expenses: [], income: rooms }, start, { parts: true });
   const offset = (index) => {
     const amount = rentAt(index, start);
     return amount > 0 ? savings + bufferOn(savings, settings) - amount : 0;
@@ -3042,7 +3059,7 @@ function itemError(store, kind, item) {
   if (!isCents(item.amount, { min: least })) return item.amount >= MAX_CENTS ? "Amount is too large" : least ? "Amount must be more than 0" : "Amount must not be below 0";
   if (!Number.isInteger(item.everyMonths) || item.everyMonths < 1 || item.everyMonths > 120) return "Paid every must be whole months from 1 to 120";
   if (!isBound(item.from)) return "Choose when it starts";
-  if (!isBound(item.until)) return "Choose when it ends";
+  if (!isBound(item.until, kind === "income")) return "Choose when it ends";
   if (item.from?.at === "retirement" && item.until?.at === "retirement") return "It cannot start and end at retirement";
   if (typeof item.active !== "boolean") return "Active must be true or false";
   if (kind === "expenses" && typeof item.essential !== "boolean") return "Essential must be true or false";

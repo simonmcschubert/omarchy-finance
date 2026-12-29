@@ -105,6 +105,10 @@ function monthLabel(month, yearOnly = false) {
   return new Intl.DateTimeFormat(locale, options).format(date);
 }
 
+// "2027-06-15" as a date field takes it: "15/06/2027".
+const dateText = (date) => `${date.slice(8)}/${F.monthToText(date.slice(0, 7))}`;
+const DATE_ERROR = "Enter a valid date as DD/MM/YYYY.";
+
 const INTERVALS = [
   [1, "Monthly"],
   [2, "Every 2 months"],
@@ -135,7 +139,7 @@ function windowText(item) {
     const word = end ? "until" : "from";
     if (bound.at === "retirement") return `${word} retirement`;
     if ("age" in bound) return `${word} age ${bound.age}`;
-    return `${word} ${monthLabel(bound.month)}`;
+    return `${word} ${bound.date ? dateText(bound.date) : monthLabel(bound.month)}`;
   };
   const text = [part(item.from, false), part(item.until, true)].filter(Boolean).join(" ");
   return text ? text[0].toUpperCase() + text.slice(1) : null;
@@ -1433,22 +1437,25 @@ function drawResizing(...charts) {
 // ---------------------------------------------------------------- expenses and income
 
 // When an expense or income starts or ends: a choice, and a field for the
-// age or month when that is chosen. choices: [[value, label]], with "none"
-// (always), "retirement", "age" and "month". A field not chosen is also
+// age, month or date when that is chosen. choices: [[value, label]], with
+// "none" (always), "retirement", "age", "month" and "date". A field not chosen is also
 // disabled, so a value left in it cannot stop the form.
 function boundField(name, label, bound, choices, help = null) {
-  const kind = bound === null ? "none" : bound.at === "retirement" ? "retirement" : "age" in bound ? "age" : "month";
+  const kind = bound === null ? "none" : bound.at === "retirement" ? "retirement" : Object.keys(bound)[0];
   const age = h("input", { name: `${name}-age`, type: "number", min: F.AGES.min, max: F.AGES.max, step: 1, inputmode: "numeric", placeholder: "67",
     "aria-label": `${label}: age`, value: kind === "age" ? String(bound.age) : "", hidden: kind !== "age", disabled: kind !== "age" });
   const month = monthField({ name: `${name}-month`, label: `${label}: month`, value: kind === "month" ? bound.month : "" });
   month.hidden = month.disabled = kind !== "month";
+  const date = h("input", { name: `${name}-date`, autocomplete: "off", placeholder: "DD/MM/YYYY", "aria-label": `${label}: date`,
+    value: kind === "date" ? dateText(bound.date) : "", hidden: kind !== "date", disabled: kind !== "date" });
   const select = h("select", { name, value: kind, "aria-label": label, onchange: (event) => {
     age.hidden = age.disabled = event.target.value !== "age";
     month.hidden = month.disabled = event.target.value !== "month";
+    date.hidden = date.disabled = event.target.value !== "date";
   } }, choices.map(([value, text]) => h("option", { value }, text)));
   return h("div", { class: `field bound ${name}` },
     h("span", { class: "field-label" }, h("span", null, label), help ? info(label, ...help) : null),
-    h("div", { class: "bound-row" }, select, age, month));
+    h("div", { class: "bound-row" }, select, age, month, date));
 }
 
 // Reads a boundField. Returns { bound } or { error }.
@@ -1465,6 +1472,10 @@ function readBound(data, name, label) {
   if (kind === "month") {
     const month = F.parseMonth(data.get(`${name}-month`));
     return month ? { bound: { month } } : { error: `${label}: enter ${MONTH_HINT}.` };
+  }
+  if (kind === "date") {
+    const date = F.parseDate(data.get(`${name}-date`));
+    return date ? { bound: { date } } : { error: `${label}: ${DATE_ERROR[0].toLowerCase()}${DATE_ERROR.slice(1)}` };
   }
   return { bound: null };
 }
@@ -2253,7 +2264,7 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
     const control = form.elements[key];
     if (key === "name" || key === "category" || !control) continue;
     control.value = value;
-    // A start or end shows its age or month field for its choice.
+    // A start or end shows its age, month or date field for its choice.
     if (control instanceof HTMLSelectElement) control.dispatchEvent(new Event("change"));
   }
   // Once the page is drawn: a redraw that keeps what was typed
@@ -2300,10 +2311,11 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
               "Ages and retirement start in January of their year."]
           : null),
       boundField("until", "Ends", editing ? editing.until : kind === "income" ? { at: "retirement" } : null,
-        [["none", "Never"], ["retirement", "At retirement"], ["age", "At age"], ["month", "After month"]],
+        [["none", "Never"], ["retirement", "At retirement"], ["age", "At age"], ["month", "After month"], ...(kind === "income" ? [["date", "On date"]] : [])],
         kind === "income"
           ? ["Income that goes on after retirement, such as a pension or rent, lowers what the portfolio pays: let it end never, or at an age.",
-              "Ages and retirement start in January of their year."]
+              "Ages and retirement start in January of their year.",
+              "A date is the last day it counts: ending on 15 June, half of June's amount counts."]
           : null),
       kind === "expenses"
         ? h("div", { class: "check-row" },
@@ -3482,7 +3494,7 @@ function flatCard() {
   const lists = F.budget(store, thisMonth());
   const endable = (kind, ended) => {
     const open = [...lists[kind].now, ...lists[kind].later];
-    return [...open, ...store[kind].filter((item) => ended?.includes(item.id) && !open.includes(item))]
+    return [...open, ...store[kind].filter((item) => ended?.includes(item.id) && !open.some((other) => other.id === item.id))]
       // Not what starts with retirement, nor an Altersvorsorgedepot.
       .filter((item) => !(item.from && "at" in item.from) && item.category !== F.DEPOT)
       .sort((a, b) => F.monthlyAmount(b) - F.monthlyAmount(a) || a.name.localeCompare(b.name));
@@ -4123,12 +4135,12 @@ function payInScheduleForm(store) {
 function eventsCard(store) {
   const { start } = outlook(store);
   const editing = store.events.find((e) => e.id === state.editingEvent) ?? null;
-  const dateText = (event) => `${String(event.day).padStart(2, "0")}/${F.monthToText(event.month)}`;
+  const dayText = (event) => dateText(`${event.month}-${String(event.day).padStart(2, "0")}`);
   const form = h("form", { class: "event-form", onsubmit: (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const date = F.parseDate(data.get("date"));
-    if (!date) return showError(event.currentTarget, "Enter a valid date as DD/MM/YYYY.");
+    if (!date) return showError(event.currentTarget, DATE_ERROR);
     const amount = F.parseMoney(data.get("amount"));
     if (!amount.ok) return showError(event.currentTarget, `Amount: ${amount.error}.`);
     const result = F.saveEvent(store, { id: editing?.id ?? null, name: data.get("name"), month: date.slice(0, 7), day: Number(date.slice(-2)), amount: amount.cents });
@@ -4139,7 +4151,7 @@ function eventsCard(store) {
   } },
     h("label", null, "Name", h("input", { id: "event-name", name: "name", autocomplete: "off", required: true, value: editing?.name ?? "", placeholder: "Inheritance" })),
     field("Date", h("input", { name: "date", required: true, autocomplete: "off", placeholder: "DD/MM/YYYY",
-      value: editing?.day ? dateText(editing) : "" }),
+      value: editing?.day ? dayText(editing) : "" }),
       editing && !editing.day ? `Choose a day for the existing one-off in ${monthLabel(editing.month)}.` : "Use DD/MM/YYYY. One-offs count on the day you enter."),
     h("label", null, "Amount (negative: taken out)", h("input", { name: "amount", class: "amount", inputmode: "decimal", autocomplete: "off", required: true,
       value: editing ? inputMoney(editing.amount) : "", placeholder: inputMoney(-2000000) })),
@@ -4149,7 +4161,7 @@ function eventsCard(store) {
   const rows = store.events.map((event) => {
     const past = event.month <= start;
     return h("tr", { class: event.id === state.editingEvent ? "editing" : null },
-      h("td", null, event.day ? dateText(event) : monthLabel(event.month)),
+      h("td", null, event.day ? dayText(event) : monthLabel(event.month)),
       h("td", null, event.name, past ? h("div", { class: "sub" }, "Before the forecast starts: enter it under Portfolio as a one-off") : null),
       h("td", { class: "num" }, signedMoney(event.amount)),
       h("td", { class: "actions" },
