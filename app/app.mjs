@@ -2500,11 +2500,14 @@ function viewPortfolio() {
             const before = lastValueBefore(store, account.id, month);
             // Pay-ins count for the portfolio only: other accounts have a value.
             const invested = isInvested(account);
+            // The emergency fund seldom changes: a month without any values yet
+            // starts with its last one.
+            const shown = record ?? (account.kind === "emergency" && monthRecords.size === 0 ? before : null);
             return h("tr", null,
               h("th", { scope: "row" }, account.name, invested ? null : h("div", { class: "sub" }, kindLabel(account.kind))),
               h("td", null, h("input", { name: `value-${account.id}`, class: "amount", inputmode: "decimal", autocomplete: "off",
                 "aria-label": `${account.name} ${account.kind === "debt" ? "still owed" : "value"}`,
-                value: record ? inputMoney(record.value) : "", placeholder: before ? `last: ${hidden() ? "•••" : inputMoney(before.value)}` : zero })),
+                value: shown ? inputMoney(shown.value) : "", placeholder: before ? `last: ${hidden() ? "•••" : inputMoney(before.value)}` : zero })),
               invested
                 ? h("td", null, h("input", { name: `payin-${account.id}`, class: "amount", inputmode: "decimal", autocomplete: "off", "aria-label": `${account.name} pay-in`,
                     value: record && record.payIn !== 0 ? inputMoney(record.payIn) : "", placeholder: zero }))

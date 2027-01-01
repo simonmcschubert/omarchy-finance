@@ -388,7 +388,10 @@ also what was paid in that month (negative for withdrawals), and a
 **one-off**: a lump sum in or out, such as an inheritance or a house
 deposit. A one-off counts as paid in (so it is no gain), but not for the
 average pay-in that the investment rate, Time to FI and the forecast go on
-with, unless Settings plans your own future pay-ins. An account without a value in a month counts with its last value.
+with, unless Settings plans your own future pay-ins. An account
+without a value in a month counts with its last value. In a month without
+any values yet, emergency-fund accounts are filled in with their last
+value: change it if needed, then save.
 The history lists every month with each account, the portfolio, what was
 paid in and, with other kinds of accounts, the net worth. The summary at
 the top has the portfolio in its latest month, that month's change and
