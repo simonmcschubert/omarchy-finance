@@ -91,8 +91,8 @@ Finance window's browser profile. The data file stays.
 ## Use
 
 - **Dashboard**: the numbers on the way to FI, the milestones (Coast FI,
-  Barebones FI, Lean FI and FI), the portfolio's path to FI and its
-  history, the returns, the net worth with the emergency fund, and where
+  Barebones FI, Flatshare FI, Lean FI and FI), the portfolio's path to FI
+  and its history, the returns, the net worth with the emergency fund, and where
   the income goes. See [Dashboard numbers](#dashboard-numbers).
 - **Forecast**: when you can stop investing and stop working, from the
   earliest age to the one that lasts even at low growth, each as a plan
@@ -460,11 +460,13 @@ values), and the month with your age then.
 | --- | --- |
 | FI | The FI number: what the portfolio would need when retiring now. It covers regular expenses with their buffer, replacements and the trip allowance for retirement, less the income that counts then. After the last change in expenses or income, that amount × 12 ÷ withdrawal rate (× 25 at 4 %); until then, what it pays on top of that, month by month, such as bridging the years until a pension starts. Never more than the highest monthly amount × 12 ÷ withdrawal rate. With constant payments, monthly need × 12 ÷ withdrawal rate |
 | Lean FI | The same for essential expenses and purchases only. The buffer applies only to regular essentials. Trips are excluded |
+| Flatshare FI | Lean FI if you keep sharing: [Flatshare](#expenses-and-income) income that ends at retirement goes on for good. An end at an age or on a date still applies. Costs of sharing, such as higher bills, are already in your expenses. It only holds while the rooms are rented. Shown until retirement, and hidden when it needs as much as Lean FI, such as without Flatshare income or when that never ends |
 | Barebones FI | The bare minimum: the same for minimum living costs only, so essential regular expenses without the buffer, purchases or trips. A floor, because nothing is set aside for replacements. Hidden when it needs as much as Lean FI |
 | Coast FI | What the portfolio needs now to grow to the FI number by the retirement age without another pay-in, at the expected return, plus what planned one-offs take out before then: as Stop investing on the Forecast page counts it. Planned pay-ins and one-offs that pay in don't lower it; they only make the portfolio get there sooner. Shown with a year of birth, until retirement |
 
 How much it has is the portfolio ÷ what it needs. When, for FI, Lean
-FI and Barebones FI, is Time to FI, counted as the Forecast page's Stop working counts it.
+FI, Flatshare FI and Barebones FI, is Time to FI, counted as the Forecast
+page's Stop working counts it.
 From the latest month the portfolio grows by the expected return
 (compounded monthly) and gets the future pay-ins each month (the average
 monthly pay-in of the last 12 months, 0 when that is a withdrawal, or your

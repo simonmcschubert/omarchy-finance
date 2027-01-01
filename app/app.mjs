@@ -1146,7 +1146,8 @@ function viewDashboard() {
 
 // The milestones on the way to FI, a row each, in the order the portfolio
 // reaches them: Coast FI (with a year of birth, before retirement),
-// Barebones FI and Lean FI (with essential expenses) and FI. Each
+// Barebones FI and Lean FI (with essential expenses), Flatshare FI (with
+// room rent that ends at retirement) and FI. Each
 // says what the portfolio needs, how much of it it has, and when it gets
 // there, as the Forecast counts.
 function milestonesCard(m) {
@@ -1162,7 +1163,7 @@ function milestonesCard(m) {
       h("p", { class: "muted" }, h("a", { href: "#expenses" }, store.expenses.length ? "All expenses are inactive" : "Add expenses"), ", for the FI number."));
   }
 
-  const { coast, barebones, lean, fi } = o.milestones();
+  const { coast, barebones, flatshare, lean, fi } = o.milestones();
   // Not reached before retirement, or within 100 years without one.
   const never = o.retirement ? `Not before ${retirementAge}` : "Over 100 years";
   const multiple = plain.format(m.multiple);
@@ -1177,6 +1178,9 @@ function milestonesCard(m) {
     barebones && { name: "Barebones FI", what: "essential regular expenses only", number: barebones.fiNumber, progress: barebones.progress, months: barebones.months, never,
       about: ["The bare minimum: the portfolio pays only the regular expenses marked Essential, without the safety buffer, purchases or trips.",
         "It is a floor, not a plan: nothing is set aside to replace what breaks. Lean FI includes that."] },
+    flatshare && { name: "Flatshare FI", what: "Lean FI, still renting out rooms", number: flatshare.fiNumber, progress: flatshare.progress, months: flatshare.months, never,
+      about: ["Lean FI less your Flatshare income, as if that went on after you stop working. An end at an age or on a date still counts.",
+        "It only holds while you keep sharing: an empty room or living alone takes more."] },
     lean && { name: "Lean FI", what: "essential expenses and purchases", number: lean.fiNumber, progress: lean.progress, months: lean.months, never,
       about: ["Lean FI uses the same calculation as FI with only expenses and purchases marked Essential. It includes replacements because the budget has to last.",
         ["Mark them on the ", h("a", { href: "#expenses" }, "Expenses"), " page."]] },
