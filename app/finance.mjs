@@ -2136,6 +2136,12 @@ function inTodaysMoney(result, inflation) {
   };
 }
 
+// The income with Flatshare income that ends at retirement going on for good.
+// Ends at an age or on a date still apply.
+function keepSharing(income) {
+  return income.map((item) => item.category === FLATSHARE && item.until?.at === "retirement" ? { ...item, until: null } : item);
+}
+
 // ---------------------------------------------------------------- FI outlook
 // Every FI date the app shows, from one projection: the dashboard's
 // milestones, the Path to FI chart and the Forecast page's plans. Each is
@@ -2194,7 +2200,9 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
   const rates = growthRates(expectedReturn);
   const retirement = retirementIndex(store.settings);
   const retired = first >= retirement;
-  const goal = (options) => (index) => fiNumberIn(store, Math.max(index, nowIndex), options);
+  // With sharing (Flatshare FI), room rent goes on after retirement.
+  const shared = { ...store, income: keepSharing(store.income) };
+  const goal = ({ sharing = false, ...options }) => (index) => fiNumberIn(sharing ? shared : store, Math.max(index, nowIndex), options);
   const fiNumber = goal({})(first + 1);
 
   // What the portfolio pays in a month, retired from `from`, at `growth`
@@ -2213,8 +2221,8 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
   const plansIn = new Map();
   // payIn, when given, replaces the pay-in plan from now on
   // (whole cents, rising with inflation as the plan's amounts do).
-  const run = ({ essential = false, minimum = false, growth = "mid", coastContribution = 0, fixed = null, payIn: flat = null } = {}) => {
-    const key = `${essential} ${minimum} ${growth} ${coastContribution} ${fixed?.coast} ${fixed?.fi} ${flat}`;
+  const run = ({ essential = false, minimum = false, sharing = false, growth = "mid", coastContribution = 0, fixed = null, payIn: flat = null } = {}) => {
+    const key = `${essential} ${minimum} ${sharing} ${growth} ${coastContribution} ${fixed?.coast} ${fixed?.fi} ${flat}`;
     if (!runs.has(key)) {
       runs.set(key, forecast({
         start, value, birthYear, retirementAge, lifeExpectancy, inflation, coastContribution, fixed,
@@ -2222,7 +2230,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
         contribution: (index) => flat === null || index < nowIndex || index <= first ? paidIn(index) : flat * (rises ? prices(index) : 1),
         growth: rates[growth],
         need: need(growth),
-        goal: goal({ essential, minimum }),
+        goal: goal({ essential, minimum, sharing }),
         oneOffs: (index, factor) => oneOffsIn(store, index, { factor }),
         takenOut: (index, factor) => oneOffsIn(store, index, { out: true, factor }),
       }));
@@ -2328,10 +2336,12 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
     retired,
     fiNumber,
 
-    // At the expected return: { coast, barebones, lean, fi }. Coast FI is
+    // At the expected return: { coast, barebones, flatshare, lean, fi }. Coast FI is
     // null without a year of birth, once retired, or without an FI number;
     // Lean FI without essential expenses or purchases; Barebones FI without
-    // essential expenses, or when it needs as much as Lean FI. Each is
+    // essential expenses, or when it needs as much as Lean FI; Flatshare FI
+    // (Lean FI with the room rent going on after retirement) once retired,
+    // or when it needs as much as Lean FI. Each is
     // { fiNumber, progress: the portfolio ÷ that, month: when it is reached
     // (null if not before retirement, or within MAX_PROJECTION_MONTHS),
     // months: from start (0: reached) }; progress, month and months are null without a portfolio,
@@ -2361,9 +2371,11 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       const essential = regular || store.purchases.some((item) => item.essential && item.retirementMonths !== 0);
       const lean = essential ? milestone(goal({ essential })(first + 1), run({ essential })) : null;
       const minimum = goal({ minimum: true })(first + 1);
+      const sharing = goal({ essential, sharing: true })(first + 1);
       return {
         coast: main.coastNumber === null || !(fiNumber > 0) ? null : coast(main.coastNumber),
         barebones: regular && minimum < lean.fiNumber ? milestone(minimum, run({ minimum: true })) : null,
+        flatshare: lean && nowIndex < retirement && sharing < lean.fiNumber ? milestone(sharing, run({ essential, sharing: true })) : null,
         lean,
         fi: milestone(fiNumber, main),
       };
@@ -2704,8 +2716,7 @@ export function livingAloneWhatIf(store, { savings = 0, low = false, extend = fa
   const first = monthIndex(latest);
   const start = monthIndex(whatIfStart(latest, now));
   const retirement = retirementIndex(store.settings);
-  const income = extend ? store.income.map((item) => item.category === FLATSHARE && item.until?.at === "retirement"
-    ? { ...item, until: null } : item) : store.income;
+  const income = extend ? keepSharing(store.income) : store.income;
   const rooms = counted(income).filter((item) => item.category === FLATSHARE);
   const rentAt = (index, retired) => sum(rooms
     .filter((item) => countsIn(item, index, birthYear, retired))

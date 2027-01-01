@@ -1984,6 +1984,38 @@ test("Barebones FI: essential regular expenses only, without buffer, purchases o
   assert.ok(at({ purchases: [] }).barebones, "the buffer alone sets them apart");
 });
 
+test("Flatshare FI: Lean FI with the room rent going on after retirement", () => {
+  const room = { id: "r", name: "Room", category: F.FLATSHARE, amount: 500 * EUR, everyMonths: 1, from: null, until: { at: "retirement" } };
+  const s = store({
+    settings: { ...F.DEFAULT_SETTINGS, expectedReturn: 0, inflation: 0 },
+    expenses: [{ id: "e", name: "Rent", category: "", amount: 1400 * EUR, everyMonths: 1, from: null, until: null, active: true, essential: true }],
+    income: [room, { ...room, id: "w", name: "Salary", category: "Work", amount: 3000 * EUR }],
+    accounts: [{ id: "a", name: "A" }],
+    records: [{ month: "2026-10", account: "a", value: 120000 * EUR, payIn: 1000 * EUR }],
+  });
+  const at = (changed) => F.fiOutlook({ ...s, ...changed }, "2026-11").milestones();
+  const { flatshare, lean, fi } = at({});
+  close(lean.fiNumber, 1540 * 12 * 25 * EUR, "Lean FI leaves the rent out");
+  close(flatshare.fiNumber, 1040 * 12 * 25 * EUR, "less the rent, but not the salary");
+  close(flatshare.progress, 120000 / 312000, "progress");
+  assert.equal(flatshare.months, 192, "192,000 to go at 1,000 a month");
+  assert.equal(lean.months, 342);
+  const without = at({ income: [] });
+  assert.deepEqual([without.lean, without.fi, without.flatshare], [lean, fi, null], "the others stay as they are");
+
+  // Hidden when Lean FI counts the rent the same way: it never ends, or
+  // ends in a fixed month. Nor without anything essential, or once retired.
+  assert.equal(at({ income: [{ ...room, until: null }] }).flatshare, null);
+  assert.equal(at({ income: [{ ...room, until: { month: "2030-01" } }] }).flatshare, null);
+  assert.equal(at({ income: [{ ...room, active: false }] }).flatshare, null);
+  assert.equal(at({ expenses: s.expenses.map((e) => ({ ...e, essential: false })) }).flatshare, null);
+  assert.equal(at({ settings: { ...s.settings, birthYear: 1950 } }).flatshare, null);
+  // Retired this month, with the latest balance from before.
+  const turned = { ...s, settings: { ...s.settings, birthYear: 1960 } };
+  assert.ok(F.fiOutlook(turned, "2026-12").milestones().flatshare);
+  assert.equal(F.fiOutlook(turned, "2027-01").milestones().flatshare, null);
+});
+
 test("a new store starts with a few categories", () => {
   const s = F.emptyStore();
   assert.ok(s.categories.expenses.includes("Housing"));
@@ -3804,6 +3836,7 @@ test("milestones already reached stay reached even if the next plan can only sta
   const s = outlookStore({ value: 400000 * EUR, goal: 300000 * EUR, settings: { birthYear: 1990 } });
   s.expenses[0].essential = true;
   s.purchases = [{ id: "p", name: "Phone", quantity: 1, category: "Other", amount: 240 * EUR, everyMonths: 24, retirementMonths: null, essential: true }];
+  s.income = [{ id: "r", name: "Room", category: F.FLATSHARE, amount: 100 * EUR, everyMonths: 1, from: null, until: { at: "retirement" } }];
   const o = F.fiOutlook(s, "2027-04");
   for (const goal of Object.values(o.milestones())) {
     assert.equal(goal.month, "2026-10");

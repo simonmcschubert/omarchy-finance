@@ -192,6 +192,11 @@ then.
 expenses, without the buffer, purchases or trips. It is a floor, not a
 budget that lasts. It is hidden when it needs as much as Lean FI.
 
+**Flatshare FI** is Lean FI with the Flatshare income that ends at retirement
+going on for good. Other ends still apply. The costs of sharing are already
+in the expenses, so nothing is added. It is hidden once retired, or when it
+needs as much as Lean FI.
+
 **Coast FI**: from then on, the portfolio reaches the FI number by the
 retirement month without any more pay-ins (or, in the Forecast, with only
 the coast pay-in), after the planned one-offs that take money out. The
@@ -199,8 +204,8 @@ the coast pay-in), after the planned one-offs that take money out. The
 come, planned or one-off, never lower it: they only make the portfolio
 reach it sooner.
 
-**Milestones**: Coast FI, Barebones FI, Lean FI and FI on the dashboard, in
-the order the portfolio reaches them. Coast FI here never counts the coast pay-in.
+**Milestones**: Coast FI, Barebones FI, Flatshare FI, Lean FI and FI on the
+dashboard, in the order the portfolio reaches them. Coast FI here never counts the coast pay-in.
 
 **FI outlook** (`fiOutlook()`): where the portfolio goes from the latest
 month on. Every FI date the app shows comes from it: the milestones, the
