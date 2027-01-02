@@ -882,6 +882,7 @@ app/
 ├── app.mjs        # the views; saves every change
 ├── finance.mjs    # data format, parsing, metrics, returns, forecast, German helpers, CSV (no DOM)
 ├── chart.mjs      # portfolio and forecast charts (SVG)
+├── drafts.mjs     # keeps what is typed while a page is drawn again
 ├── update.mjs     # the update button, and the channel in Settings
 └── style.css
 polkit/            # the lock's polkit action, which setup installs
@@ -898,7 +899,7 @@ Run it without installing, with its own data file:
 Tests:
 
 ```bash
-node --test                               # finance.mjs, update.mjs, update
+node --test                               # finance.mjs, drafts.mjs, update.mjs, update
 python3 -m unittest discover -s test      # server.py
 ```
 

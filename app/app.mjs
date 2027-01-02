@@ -3,6 +3,7 @@
 
 import * as F from "./finance.mjs";
 import { goalVisible, renderChart, renderForecast, statusBadge } from "./chart.mjs";
+import { putBack, typedIn } from "./drafts.mjs";
 import { startUpdates } from "./update.mjs";
 
 // ---------------------------------------------------------------- formatting
@@ -511,28 +512,11 @@ function toggleHidden() {
 // focus.
 function keepingDrafts(draw = render) {
   const forms = () => [...document.querySelectorAll("#main form")];
-  const drafts = forms().map((form) => [...form.elements].filter((el) => el.name).map((el) => [el.name, el.type === "checkbox" ? [el.value, el.checked] : el.value]));
+  const drafts = forms().map((form) => typedIn(form));
   const active = document.activeElement;
   const focused = active?.form ? [forms().indexOf(active.form), active.name] : null;
   draw();
-  forms().forEach((form, i) => {
-    for (const [name, value] of drafts[i] ?? []) {
-      // Checkboxes by name and value: several can share a name.
-      if (Array.isArray(value)) {
-        const box = [...form.elements].find((el) => el.type === "checkbox" && el.name === name && el.value === value[0]);
-        if (box) {
-          box.checked = value[1];
-          if (box.name === "different") box.dispatchEvent(new Event("change"));
-        }
-        continue;
-      }
-      const el = form.elements.namedItem(name);
-      if (!el || el instanceof RadioNodeList) continue;
-      el.value = value;
-      // A choice shows its field: a start or end, the future pay-in.
-      if (el.tagName === "SELECT" && el.closest(".bound, .schedule-form, .trip-form")) el.dispatchEvent(new Event("change"));
-    }
-  });
+  forms().forEach((form, i) => putBack(form, drafts[i] ?? []));
   if (focused && focused[0] >= 0) forms()[focused[0]]?.elements.namedItem(focused[1])?.focus?.();
 }
 
@@ -1673,7 +1657,7 @@ function healthCard() {
       "From the pension on, insured as a pensioner (KVdR, after 9/10 of the second half of your working life insured), only the pension counts; that is the State pension under Income."),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "childless", checked: true }), "No children (care insurance 4,2 % instead of 3,6 %)"),
     h("div", { class: "form-actions" }, h("button", { type: "submit", class: "primary" }, existing ? `Update ${HEALTH_NAME}` : "Add as expense")));
-  queueMicrotask(() => show(form));
+  show(form);
   return h("section", { class: "card spaced" },
     h("h2", null, "Health and care insurance after you stop working (Germany)"),
     h("p", null, "While you work, health and care insurance come out of your pay. Living off the portfolio before the pension, you insure yourself as a voluntary member of a statutory insurer, ",
@@ -1982,7 +1966,6 @@ function tripForm(item) {
     preview.textContent = valid ? `Trip total ${moneyExact(sum)}` : "Check the costs";
     return sum;
   };
-  costs.addEventListener("input", recalculate);
   costs.append(preview);
   const update = () => {
     const split = mode.value === "Itemized";
@@ -1998,8 +1981,8 @@ function tripForm(item) {
     update();
   });
   update();
-  queueMicrotask(recalculate); // after keepingDrafts restores the fields
-  return h("form", { class: "plan-form trip-form", onsubmit: (event) => {
+  recalculate();
+  return h("form", { class: "plan-form trip-form", oninput: recalculate, onsubmit: (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -2128,11 +2111,13 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   // Stable field names keep each row's typed values, including the hidden
   // month or age, when another row goes away.
   function redrawIncome(form, rows, focus) {
-    const typed = Object.fromEntries([...form.elements].filter((control) => control.name).map((control) => [control.name, control.value]));
-    const category = typed.category;
-    const name = typed.name.trim();
+    const category = form.elements.category.value;
+    const typedName = form.elements.name.value;
+    const name = typedName.trim();
     const unnamed = name === "" || name === F.STATE_PENSION || name === F.DEPOT;
-    state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : typed.name, changes: rows, values: { ...draft?.values, ...typed } };
+    // The category and the name are drawn from the draft itself.
+    const typed = typedIn(form, draft?.typed).filter((field) => field.name !== "category" && field.name !== "name");
+    state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : typedName, changes: rows, typed };
     state.focus = focus;
     render();
   }
@@ -2267,18 +2252,9 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
       h("button", { type: "submit", class: "primary" }, editing ? "Save" : "Add"),
       editing || kind === "expenses" ? h("button", { type: "button", onclick: () => { reset(); render(); } }, "Cancel") : null),
   ) : null;
-  // What was typed in these fields before the category switched them out.
-  for (const [key, value] of Object.entries(draft?.values ?? {})) {
-    const control = form.elements[key];
-    if (key === "name" || key === "category" || !control) continue;
-    control.value = value;
-    // A start or end shows its age, month or date field for its choice.
-    if (control instanceof HTMLSelectElement) control.dispatchEvent(new Event("change"));
-  }
-  // Once the page is drawn: a redraw that keeps what was typed
-  // (keepingDrafts) puts it back after this.
-  if (pension) queueMicrotask(() => showPension(form));
-  if (depot) queueMicrotask(() => showDepot(form));
+  // What was typed in these fields before the category switched them out,
+  // and the line worked out from them (oninput).
+  if (form) putBack(form, draft?.typed ?? []);
 
   function incomeChanges() {
     const add = () => {
@@ -3286,7 +3262,7 @@ function oneOffCard(store) {
   const form = h("form", { class: "helper-form", oninput: (event) => show(event.currentTarget), onsubmit: (event) => { event.preventDefault(); show(event.currentTarget); } },
     field("Month", monthField({ name: "month", required: true, onpick: () => show(form) })),
     field("Amount (negative: taken out)", h("input", { name: "amount", class: "amount", inputmode: "decimal", autocomplete: "off", required: true, placeholder: inputMoney(5000000) })));
-  queueMicrotask(() => show(form));
+  show(form);
   const about = info("a one-off you haven't planned",
     "Money that would come in or go out once: an inheritance, a bonus, a car, a wedding. In today's money, rising with inflation until its month, like the planned one-offs.",
     `When you could stop working with it, as Stop working counts it, and from when the money lasts even at ${percentUnit.format(o.rates.low)} growth.`,
@@ -3798,7 +3774,7 @@ function flatCard() {
       saved ? h("button", { type: "button", class: "link danger", onclick: () => confirmDelete("Delete the flat?", null, () => {
         commit(F.deleteFlat(store), "Deleted the flat.");
       }) }, "Delete") : null));
-  queueMicrotask(() => show(form));
+  show(form);
   const about = info("buying a flat",
     "This compares your plan as it is, renting, with the same plan and the flat: the loan, the expenses that stop, and what you pay in.",
     `When you could stop working, as Stop working on the Forecast counts it, and from when the money lasts even at ${low} growth. The FI number once the loan is paid off is in today's money.`,

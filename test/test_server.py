@@ -88,6 +88,8 @@ class ServerTest(unittest.TestCase):
         self.assertIn("script-src 'self'", response.getheader("Content-Security-Policy"))
         response, _ = self.request("GET", "/app.mjs")
         self.assertEqual(response.getheader("Content-Type"), "text/javascript; charset=utf-8")
+        for path in server.APP_DIR.glob("*.mjs"):
+            self.assertIn(f"/{path.name}", server.STATIC)
 
     def test_unknown_paths_and_traversal_are_not_found(self):
         for path in ["/server.py", "/../server.py", "/app/../server.py", "/%2e%2e/server.py", "/api/other"]:
