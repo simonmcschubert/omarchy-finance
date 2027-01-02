@@ -3,6 +3,7 @@
 
 import * as F from "./finance.mjs";
 import { goalVisible, renderChart, renderForecast, statusBadge } from "./chart.mjs";
+import { putBack, typedIn } from "./drafts.mjs";
 import { startUpdates } from "./update.mjs";
 
 // ---------------------------------------------------------------- formatting
@@ -511,28 +512,11 @@ function toggleHidden() {
 // focus.
 function keepingDrafts(draw = render) {
   const forms = () => [...document.querySelectorAll("#main form")];
-  const drafts = forms().map((form) => [...form.elements].filter((el) => el.name).map((el) => [el.name, el.type === "checkbox" ? [el.value, el.checked] : el.value]));
+  const drafts = forms().map((form) => typedIn(form));
   const active = document.activeElement;
   const focused = active?.form ? [forms().indexOf(active.form), active.name] : null;
   draw();
-  forms().forEach((form, i) => {
-    for (const [name, value] of drafts[i] ?? []) {
-      // Checkboxes by name and value: several can share a name.
-      if (Array.isArray(value)) {
-        const box = [...form.elements].find((el) => el.type === "checkbox" && el.name === name && el.value === value[0]);
-        if (box) {
-          box.checked = value[1];
-          if (box.name === "different") box.dispatchEvent(new Event("change"));
-        }
-        continue;
-      }
-      const el = form.elements.namedItem(name);
-      if (!el || el instanceof RadioNodeList) continue;
-      el.value = value;
-      // A choice shows its field: a start or end, the future pay-in.
-      if (el.tagName === "SELECT" && el.closest(".bound, .schedule-form, .trip-form")) el.dispatchEvent(new Event("change"));
-    }
-  });
+  forms().forEach((form, i) => putBack(form, drafts[i] ?? []));
   if (focused && focused[0] >= 0) forms()[focused[0]]?.elements.namedItem(focused[1])?.focus?.();
 }
 
@@ -1673,7 +1657,7 @@ function healthCard() {
       "From the pension on, insured as a pensioner (KVdR, after 9/10 of the second half of your working life insured), only the pension counts; that is the State pension under Income."),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "childless", checked: true }), "No children (care insurance 4,2 % instead of 3,6 %)"),
     h("div", { class: "form-actions" }, h("button", { type: "submit", class: "primary" }, existing ? `Update ${HEALTH_NAME}` : "Add as expense")));
-  queueMicrotask(() => show(form));
+  show(form);
   return h("section", { class: "card spaced" },
     h("h2", null, "Health and care insurance after you stop working (Germany)"),
     h("p", null, "While you work, health and care insurance come out of your pay. Living off the portfolio before the pension, you insure yourself as a voluntary member of a statutory insurer, ",
@@ -1982,7 +1966,6 @@ function tripForm(item) {
     preview.textContent = valid ? `Trip total ${moneyExact(sum)}` : "Check the costs";
     return sum;
   };
-  costs.addEventListener("input", recalculate);
   costs.append(preview);
   const update = () => {
     const split = mode.value === "Itemized";
@@ -1998,8 +1981,8 @@ function tripForm(item) {
     update();
   });
   update();
-  queueMicrotask(recalculate); // after keepingDrafts restores the fields
-  return h("form", { class: "plan-form trip-form", onsubmit: (event) => {
+  recalculate();
+  return h("form", { class: "plan-form trip-form", oninput: recalculate, onsubmit: (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -2128,11 +2111,13 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
   // Stable field names keep each row's typed values, including the hidden
   // month or age, when another row goes away.
   function redrawIncome(form, rows, focus) {
-    const typed = Object.fromEntries([...form.elements].filter((control) => control.name).map((control) => [control.name, control.value]));
-    const category = typed.category;
-    const name = typed.name.trim();
+    const category = form.elements.category.value;
+    const typedName = form.elements.name.value;
+    const name = typedName.trim();
     const unnamed = name === "" || name === F.STATE_PENSION || name === F.DEPOT;
-    state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : typed.name, changes: rows, values: { ...draft?.values, ...typed } };
+    // The category and the name are drawn from the draft itself.
+    const typed = typedIn(form, draft?.typed).filter((field) => field.name !== "category" && field.name !== "name");
+    state.incomeDraft = { category, name: unnamed && builtIn(category) ? category : typedName, changes: rows, typed };
     state.focus = focus;
     render();
   }
@@ -2267,18 +2252,9 @@ function viewItems(kind, b = F.budget(state.store, thisMonth())) {
       h("button", { type: "submit", class: "primary" }, editing ? "Save" : "Add"),
       editing || kind === "expenses" ? h("button", { type: "button", onclick: () => { reset(); render(); } }, "Cancel") : null),
   ) : null;
-  // What was typed in these fields before the category switched them out.
-  for (const [key, value] of Object.entries(draft?.values ?? {})) {
-    const control = form.elements[key];
-    if (key === "name" || key === "category" || !control) continue;
-    control.value = value;
-    // A start or end shows its age, month or date field for its choice.
-    if (control instanceof HTMLSelectElement) control.dispatchEvent(new Event("change"));
-  }
-  // Once the page is drawn: a redraw that keeps what was typed
-  // (keepingDrafts) puts it back after this.
-  if (pension) queueMicrotask(() => showPension(form));
-  if (depot) queueMicrotask(() => showDepot(form));
+  // What was typed in these fields before the category switched them out,
+  // and the line worked out from them (oninput).
+  if (form) putBack(form, draft?.typed ?? []);
 
   function incomeChanges() {
     const add = () => {
@@ -2705,8 +2681,8 @@ const PHASE_NAMES = { invest: "Investing", coast: "Coasting", retired: "Retired"
 const phaseKey = (kind) => h("span", { class: `phase-key ${kind}` }, PHASE_NAMES[kind]);
 
 // The first month without pay-ins of a plan of plans() or stopAfter(): the
-// month after its last one.
-const coastsFrom = (plan, months) => (plan.stopInvesting === null ? months[1] : F.addMonths(plan.stopInvesting, 1));
+// month after its last one, or the first month still open.
+const coastsFrom = (plan, o) => (plan.stopInvesting === null ? o.from : F.addMonths(plan.stopInvesting, 1));
 
 // The age the Forecast and What if draw their plans to: CHART_AGE, or the
 // life expectancy when that comes first.
@@ -2725,7 +2701,7 @@ function planRow(store, o, months, plan, name) {
   const age = (month) => F.ageIn(month, birthYear);
   const low = percentUnit.format(o.rates.low);
   const perMonth = (cents, sign) => `${sign}${money(cents)}/month`;
-  const when = (month) => (month === months[1] ? "now" : String(age(month)));
+  const when = (month) => (month === o.from ? "now" : String(age(month)));
   // Lasts to the life expectancy, even at the low growth; runs out at the
   // low growth only; or at the expected return too.
   const status = () => {
@@ -2778,7 +2754,7 @@ function planRow(store, o, months, plan, name) {
   const need = () => {
     const value = (Math.floor(plan.lastsWith.low / 100000) + 1) * 100000;
     const more = up(value - plan.values.low[plan.stopInvesting === null ? 0 : index(plan.stopInvesting)]);
-    const at = when(coastsFrom(plan, months));
+    const at = when(coastsFrom(plan, o));
     return { text: `Lasts even at ${low} with ${money(value)} ${at === "now" ? "now" : `at ${at}`}`, more: more > 0 ? `(${signedMoney(more)})` : null };
   };
   const s = status();
@@ -2805,13 +2781,13 @@ function forecastPlans(store) {
   const age = (month) => F.ageIn(month, birthYear);
   const low = percentUnit.format(o.rates.low);
   const plans = Object.fromEntries(result.plans.map((plan) => [plan.key, plan]));
-  const when = (month) => (month === months[1] ? "now" : String(age(month)));
+  const when = (month) => (month === o.from ? "now" : String(age(month)));
 
   const name = (plan) => {
     if (o.retired) return "Retired";
-    if (plan.key === "coast") return plan.stopInvesting === null ? "Stop investing now" : `Stop investing at ${age(coastsFrom(plan, months))}`;
     if (plan.key === "keep") return `Stop working at ${retirementAge}`;
-    return plan.retires === months[1] ? "Stop working now" : `Stop working at ${age(plan.retires)}`;
+    const [what, at] = plan.key === "coast" ? ["Stop investing", when(coastsFrom(plan, o))] : ["Stop working", when(plan.retires)];
+    return at === "now" ? `${what} now` : `${what} at ${at}`;
   };
   const rows = {};
   for (const plan of result.plans) {
@@ -2833,7 +2809,7 @@ function forecastPlans(store) {
   } else {
     const { coast, fi, safe } = plans;
     cards = [
-      card("coast", "Stop investing", coast.retires && when(coastsFrom(coast, months))),
+      card("coast", "Stop investing", coast.retires && when(coastsFrom(coast, o))),
       card("fi", "Stop working", fi.retires && when(fi.retires)),
       safe ? card("safe", `Even at ${low}`, safe.retires && String(age(safe.retires))) : null,
       card("keep", "At the latest", String(retirementAge)),
@@ -3072,7 +3048,7 @@ function drawWhatIf() {
   state.whatIf.age = age;
   const picked = o.stopAfter(F.monthFromIndex((birthYear + age) * 12 - 1), inTodaysMoney() ? "today" : "nominal");
   const { months, plan } = F.shownUntil(picked, birthYear, chartAge(store));
-  const name = F.monthIndex(plan.retires) <= thisMonth() ? "Stop working now" : `Stop working at ${F.ageIn(plan.retires, birthYear)}`;
+  const name = plan.retires === o.from ? "Stop working now" : `Stop working at ${F.ageIn(plan.retires, birthYear)}`;
   const els = { title: document.getElementById("stop-title"), need: document.getElementById("stop-need"), keys: document.getElementById("stop-keys"), box };
   drawPlan(els, months, planRow(store, o, months, plan, name), { status: true });
 }
@@ -3257,8 +3233,6 @@ function stopsText(store, withIt, plan) {
 function oneOffCard(store) {
   const o = outlook(store);
   if (o.retired) return null;
-  // This month or later, and after the latest month with values.
-  const earliest = [F.currentMonth(), F.addMonths(o.start, 1)].sort().at(-1);
   const result = h("div", { class: "helper-result", "aria-live": "polite" });
   const read = (form) => {
     const data = new FormData(form);
@@ -3266,7 +3240,7 @@ function oneOffCard(store) {
     const month = F.parseMonth(text("month"));
     const amount = F.parseMoney(text("amount"));
     if (!month) return { error: `Month: enter ${MONTH_HINT}.` };
-    if (month < earliest) return { error: `Month: ${monthLabel(earliest)} or later.` };
+    if (month < o.from) return { error: `Month: ${monthLabel(o.from)} or later.` };
     if (!amount.ok) return { error: `Amount: ${amount.error}.` };
     if (amount.cents === 0) return { error: "Amount: enter an amount other than 0." };
     return { oneOff: { month, amount: amount.cents } };
@@ -3288,7 +3262,7 @@ function oneOffCard(store) {
   const form = h("form", { class: "helper-form", oninput: (event) => show(event.currentTarget), onsubmit: (event) => { event.preventDefault(); show(event.currentTarget); } },
     field("Month", monthField({ name: "month", required: true, onpick: () => show(form) })),
     field("Amount (negative: taken out)", h("input", { name: "amount", class: "amount", inputmode: "decimal", autocomplete: "off", required: true, placeholder: inputMoney(5000000) })));
-  queueMicrotask(() => show(form));
+  show(form);
   const about = info("a one-off you haven't planned",
     "Money that would come in or go out once: an inheritance, a bonus, a car, a wedding. In today's money, rising with inflation until its month, like the planned one-offs.",
     `When you could stop working with it, as Stop working counts it, and from when the money lasts even at ${percentUnit.format(o.rates.low)} growth.`,
@@ -3336,7 +3310,7 @@ function growthCard(store) {
 // the hypothetical savings and comparison choices belong to this card.
 function livingAloneCard(store) {
   const now = F.currentMonth();
-  const from = F.whatIfStart(outlook(store).start, now);
+  const { from } = outlook(store);
   const budget = F.budget(store, F.monthIndex(from));
   const rooms = budget.income.now.filter((item) => item.category === F.FLATSHARE);
   const rent = rooms.reduce((total, item) => total + F.monthlyAmount(item), 0);
@@ -3499,20 +3473,10 @@ function flatCard() {
   const { birthYear, retirementAge, expectedReturn } = store.settings;
   const L = F.FLAT_LIMITS;
   const low = percentUnit.format(F.growthRates(expectedReturn).low);
-  // The expenses or income (`kind`) the flat can end: those that count now
-  // or later (but not from retirement, which each plan reaches at its own
-  // time), the largest first, and any ended already that it ends.
-  const lists = F.budget(store, thisMonth());
-  const endable = (kind, ended) => {
-    const open = [...lists[kind].now, ...lists[kind].later];
-    return [...open, ...store[kind].filter((item) => ended?.includes(item.id) && !open.some((other) => other.id === item.id))]
-      // Not what starts with retirement, nor an Altersvorsorgedepot.
-      .filter((item) => !(item.from && "at" in item.from) && item.category !== F.DEPOT)
-      .sort((a, b) => F.monthlyAmount(b) - F.monthlyAmount(a) || a.name.localeCompare(b.name));
-  };
+  const endable = F.flatEndable(store);
   // A box for each expense or income the flat can end, ticked when it does.
   const ends = (kind, name, legend, ended) => {
-    const items = endable(kind, ended);
+    const items = endable[kind];
     return items.length ? h("fieldset", { class: "flat-stops" },
       h("legend", null, legend),
       items.map((item) => h("label", { class: "check" },
@@ -3800,7 +3764,7 @@ function flatCard() {
       saved ? h("button", { type: "button", class: "link danger", onclick: () => confirmDelete("Delete the flat?", null, () => {
         commit(F.deleteFlat(store), "Deleted the flat.");
       }) }, "Delete") : null));
-  queueMicrotask(() => show(form));
+  show(form);
   const about = info("buying a flat",
     "This compares your plan as it is, renting, with the same plan and the flat: the loan, the expenses that stop, and what you pay in.",
     `When you could stop working, as Stop working on the Forecast counts it, and from when the money lasts even at ${low} growth. The FI number once the loan is paid off is in today's money.`,

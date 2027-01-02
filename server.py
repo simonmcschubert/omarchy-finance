@@ -65,6 +65,7 @@ STATIC = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/app.mjs": ("app.mjs", "text/javascript; charset=utf-8"),
     "/finance.mjs": ("finance.mjs", "text/javascript; charset=utf-8"),
+    "/drafts.mjs": ("drafts.mjs", "text/javascript; charset=utf-8"),
     "/chart.mjs": ("chart.mjs", "text/javascript; charset=utf-8"),
     "/update.mjs": ("update.mjs", "text/javascript; charset=utf-8"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),

@@ -3195,11 +3195,10 @@ test("buying a flat, as a what-if: the loan, the own money, the pay-ins, and whe
 
   // Month by month, the pay-in follows the housing cost in the money of
   // then: the rent saved rises, the payment doesn't, and it ends.
-  assert.equal(r.paidIn(F.monthIndex("2027-12")), 1400 * EUR);
-  close(r.paidIn(F.monthIndex("2038-01")), 1400 * EUR - 132502 + then(700 * EUR, "2038-01"), "after the fixed years");
-  close(r.paidIn(F.monthIndex("2062-02")), 1400 * EUR - 5953 + then(700 * EUR, "2062-02"), "the last payment, what is left");
-  close(r.paidIn(F.monthIndex("2062-03")), 1400 * EUR + then(700 * EUR, "2062-03"), "paid off");
-  close(r.paidIn(F.monthIndex("2062-03"), 0), then(700 * EUR, "2062-03"), "applied to what the plan pays in");
+  assert.equal(r.outlook.payInAt(F.monthIndex("2027-12")), 1400 * EUR);
+  close(r.outlook.payInAt(F.monthIndex("2038-01")), 1400 * EUR - 132502 + then(700 * EUR, "2038-01"), "after the fixed years");
+  close(r.outlook.payInAt(F.monthIndex("2062-02")), 1400 * EUR - 5953 + then(700 * EUR, "2062-02"), "the last payment, what is left");
+  close(r.outlook.payInAt(F.monthIndex("2062-03")), 1400 * EUR + then(700 * EUR, "2062-03"), "paid off");
 
   // The plan with the flat: the rent and Nebenkosten are taken back out
   // from the month bought, within their own months.
@@ -3216,9 +3215,13 @@ test("buying a flat, as a what-if: the loan, the own money, the pay-ins, and whe
   assert.deepEqual(b.events, [{ id: "flat-own-money", name: "Own money for the flat", month: "2028-01", amount: -F.deflated(78500 * EUR, 3, 15) }]);
   assert.deepEqual(s.expenses, renting().expenses, "the store is left alone");
 
+  // Also bought in a month that has values already.
+  const entered = F.flatWhatIf(s, { ...FLAT, month: "2026-10" }, "2026-09");
+  assert.equal(entered.payIn.during, entered.payIn.before - 135333 + 700 * EUR);
+
   // A planned pay-in change after buying is cut by the same.
   const raise = F.flatWhatIf({ ...s, payInChanges: [{ id: "p", from: { month: "2035-01" }, amount: 2000 * EUR }] }, FLAT, "2026-11");
-  close(raise.paidIn(F.monthIndex("2035-01")), 2000 * EUR - 135333 + then(700 * EUR, "2035-01"), "a raise");
+  close(raise.outlook.payInAt(F.monthIndex("2035-01")), 2000 * EUR - 135333 + then(700 * EUR, "2035-01"), "a raise");
 
   // A rent that ends before the flat is bought saves nothing.
   const moved = F.flatWhatIf({ ...s, expenses: s.expenses.map((e) => (e.id === "rent" ? { ...e, until: { month: "2027-06" } } : e)) }, FLAT, "2026-11");
@@ -3233,7 +3236,7 @@ test("buying a flat, as a what-if: the loan, the own money, the pay-ins, and whe
   assert.deepEqual(care.store.expenses.filter((e) => e.id.startsWith("flat-stops-")).map((e) => [e.id, e.from]),
     [["flat-stops-rent", { month: "2028-01" }], ["flat-stops-nk", { month: "2028-01" }], ["flat-stops-care", { age: 60 }]]);
   assert.equal(F.budget(care.store, F.monthIndex("2040-01")).expenses.monthly, F.budget(r.store, F.monthIndex("2040-01")).expenses.monthly, "nothing taken out before 60");
-  close(care.paidIn(F.monthIndex("2040-01")), r.paidIn(F.monthIndex("2040-01")), "no credit before 60");
+  close(care.outlook.payInAt(F.monthIndex("2040-01")), r.outlook.payInAt(F.monthIndex("2040-01")), "no credit before 60");
 
   // Income that stops, such as a flatshare's rent: renting stays as it
   // is; buying loses it from the month bought, in the pay-in while working
@@ -3265,7 +3268,7 @@ test("buying a flat, as a what-if: the loan, the own money, the pay-ins, and whe
 
   // Never paid off: no plan to compare.
   const never = F.flatWhatIf(s, { ...FLAT, repayment: { amount: 800 * EUR } }, "2026-11");
-  assert.deepEqual([never.schedule.paidOff, never.renting, never.buying, never.fiNumber, never.store, never.paidIn], [null, null, null, null, null, null]);
+  assert.deepEqual([never.schedule.paidOff, never.renting, never.buying, never.fiNumber, never.store, never.outlook], [null, null, null, null, null, null]);
   close(never.payIn.during, 1400 * EUR - 800 * EUR + then(700 * EUR, "2028-01"), "pay-in, never paid off");
   // Without a year of birth: the loan and the FI number, but no ages.
   const unborn = F.flatWhatIf({ ...s, settings: { ...s.settings, birthYear: null } }, FLAT, "2026-11");
@@ -4204,4 +4207,76 @@ test("asking for the FI number of never retiring leaves that of other months alo
 
 test("pay-in dates of a schedule whose year was typed with two digits keep their weekday", () => {
   assert.deepEqual(F.payInDates([{ from: "0026-06", days: [5] }], "0026-06"), ["0026-06-05"]);
+});
+
+test("the first month still open is this month, or the month after the latest one with values", () => {
+  const entered = (...months) => store({ accounts: [{ id: "a", name: "Broker" }], records: months.map((month) => ({ account: "a", month, value: 1000 * EUR, payIn: 0, oneOff: 0 })) });
+  const from = (s) => F.fiOutlook(s, "2026-11").from;
+  assert.equal(from(entered("2026-07")), "2026-11", "months without values are settled");
+  assert.equal(from(entered("2026-10")), "2026-11");
+  assert.equal(from(entered("2026-10", "2026-11")), "2026-12", "this month is entered already");
+  assert.equal(from(entered()), "2026-12", "without values the forecast starts from this month");
+  assert.equal(F.savePayInSchedule(entered("2026-11"), [2], "2026-11").from, "2026-12");
+  assert.equal(F.savePayInSchedule(entered(), [2], "2026-11").from, "2026-11");
+});
+
+test("what a what-if costs more comes out of the plan's pay-in, and a month it can't be paid in is a shortfall", () => {
+  const s = outlookStore({ value: 10000 * EUR, payIn: 500 * EUR, goal: 3000000 * EUR, settings: { birthYear: 1990, inflation: 3 } });
+  const now = "2026-11";
+  const from = F.monthIndex("2027-10"); // a year after the latest values
+  const price = F.inflated(1, 3, 12);
+  const costing = (amount) => F.fiOutlook(s, now, { extra: (index, price) => (index < from ? 0 : amount * EUR * price) });
+  const plan = F.fiOutlook(s, now);
+  assert.equal(plan.payInAt(from), 500 * EUR);
+  assert.equal(plan.shortfall(), null, "nothing to pay for");
+  assert.equal(costing(200).payInAt(from - 1), 500 * EUR, "the plan's until then");
+  close(costing(200).payInAt(from), (500 - 200 * price) * EUR, "in the money of then");
+  close(costing(-200).payInAt(from), (500 + 200 * price) * EUR, "what it saves is paid in");
+  assert.ok(costing(200).valueIn(from) < plan.valueIn(from) && costing(200).valueIn(from - 1) === plan.valueIn(from - 1));
+  const short = costing(600);
+  assert.equal(short.payInAt(from), 0, "never below 0");
+  assert.equal(short.shortfall().month, "2027-10");
+  close(short.shortfall().amount, (600 - 500 / price) * EUR, "in today's money");
+  // Inflation makes 400 more than the 500 paid in after 7,5 years.
+  assert.equal(costing(400).shortfall().month, F.addMonths("2026-10", Math.ceil(Math.log(500 / 400) / Math.log(F.inflated(1, 3, 1)))));
+});
+
+test("a flat can end what counts now or later, but not what starts at retirement or an Altersvorsorgedepot", () => {
+  const s = renting();
+  const item = (id, amount, props = {}) => ({ ...s.expenses[0], id, name: id, amount: amount * EUR, ...props });
+  s.expenses = [item("rent", 900), item("later", 1000, { from: { month: "2027-05" } }), item("over", 50, { until: { month: "2026-03" } }),
+    item("ended", 70, { until: { month: "2026-03" } }), item("off", 2000, { active: false }), item("insurance", 280, { from: { at: "retirement" } })];
+  s.income = [{ ...s.income[0], id: "room", amount: 400 * EUR },
+    { ...s.income[0], id: "depot", category: F.DEPOT, from: { age: 66 }, until: null, depot: { account: null, contribution: 0, children: [], costs: 0, tax: 0 } }];
+  const ids = (store) => Object.values(F.flatEndable(store, "2026-11")).map((items) => items.map((i) => i.id));
+  assert.deepEqual(ids(s), [["later", "rent"], ["room"]], "the largest first");
+  // What the saved flat ends stays to choose, but for what starts at retirement since.
+  const saved = { ...s, flat: { ...FLAT, stops: ["ended", "insurance"], incomeStops: [] } };
+  assert.deepEqual(ids(saved), [["later", "rent", "ended"], ["room"]]);
+  const all = F.flatWhatIf(s, { ...FLAT, stops: ["rent", "insurance"] }, "2026-11");
+  assert.deepEqual(all.store.expenses.filter((e) => e.id.startsWith("flat-stops-")).map((e) => e.id), ["flat-stops-rent"]);
+});
+
+test("with the FI number reached, every plan that can turn now turns in the first month still open", () => {
+  const s = outlookStore({ value: 900000 * EUR, payIn: 500 * EUR, goal: 300000 * EUR, settings: { birthYear: 1990 } });
+  for (const [now, from] of [["2026-10", "2026-11"], ["2026-11", "2026-11"], ["2027-02", "2027-02"]]) { // values to October 2026
+    const o = F.fiOutlook(s, now);
+    const plan = Object.fromEntries(o.plans().plans.map((p) => [p.key, p]));
+    assert.equal(o.from, from);
+    assert.equal(plan.fi.retires, from, now);
+    assert.equal(plan.coast.stopInvesting === null ? o.plans().months[1] : F.addMonths(plan.coast.stopInvesting, 1), from, now);
+    assert.equal(o.stopAfter(null).plan.retires, from, now);
+  }
+});
+
+test("a what-if leaves the pay-in of the latest month with values alone, also when it arrives the month after", () => {
+  // October's pay-in day, Saturday the 31st, moves into November.
+  const s = { ...outlookStore({ value: 10000 * EUR, payIn: 500 * EUR, goal: 3000000 * EUR, rate: 0, settings: { birthYear: 1990, inflation: 0 } }), payInSchedules: [{ from: "2026-01", days: [31] }] };
+  for (const now of ["2026-10", "2026-11"]) {
+    const o = F.fiOutlook(s, now, { extra: () => 500 * EUR });
+    assert.equal(o.payInAt(F.monthIndex("2026-10")), 500 * EUR, now);
+    assert.equal(o.payInAt(F.monthIndex("2026-11")), 0, now);
+    assert.equal(o.valueIn(F.monthIndex("2026-11")), 10500 * EUR, now);
+    assert.equal(o.valueIn(F.monthIndex("2026-12")), 10500 * EUR, now);
+  }
 });
