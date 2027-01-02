@@ -2681,8 +2681,8 @@ const PHASE_NAMES = { invest: "Investing", coast: "Coasting", retired: "Retired"
 const phaseKey = (kind) => h("span", { class: `phase-key ${kind}` }, PHASE_NAMES[kind]);
 
 // The first month without pay-ins of a plan of plans() or stopAfter(): the
-// month after its last one.
-const coastsFrom = (plan, months) => (plan.stopInvesting === null ? months[1] : F.addMonths(plan.stopInvesting, 1));
+// month after its last one, or the first month still open.
+const coastsFrom = (plan, o) => (plan.stopInvesting === null ? o.from : F.addMonths(plan.stopInvesting, 1));
 
 // The age the Forecast and What if draw their plans to: CHART_AGE, or the
 // life expectancy when that comes first.
@@ -2701,7 +2701,7 @@ function planRow(store, o, months, plan, name) {
   const age = (month) => F.ageIn(month, birthYear);
   const low = percentUnit.format(o.rates.low);
   const perMonth = (cents, sign) => `${sign}${money(cents)}/month`;
-  const when = (month) => (month === months[1] ? "now" : String(age(month)));
+  const when = (month) => (month === o.from ? "now" : String(age(month)));
   // Lasts to the life expectancy, even at the low growth; runs out at the
   // low growth only; or at the expected return too.
   const status = () => {
@@ -2754,7 +2754,7 @@ function planRow(store, o, months, plan, name) {
   const need = () => {
     const value = (Math.floor(plan.lastsWith.low / 100000) + 1) * 100000;
     const more = up(value - plan.values.low[plan.stopInvesting === null ? 0 : index(plan.stopInvesting)]);
-    const at = when(coastsFrom(plan, months));
+    const at = when(coastsFrom(plan, o));
     return { text: `Lasts even at ${low} with ${money(value)} ${at === "now" ? "now" : `at ${at}`}`, more: more > 0 ? `(${signedMoney(more)})` : null };
   };
   const s = status();
@@ -2781,13 +2781,13 @@ function forecastPlans(store) {
   const age = (month) => F.ageIn(month, birthYear);
   const low = percentUnit.format(o.rates.low);
   const plans = Object.fromEntries(result.plans.map((plan) => [plan.key, plan]));
-  const when = (month) => (month === months[1] ? "now" : String(age(month)));
+  const when = (month) => (month === o.from ? "now" : String(age(month)));
 
   const name = (plan) => {
     if (o.retired) return "Retired";
-    if (plan.key === "coast") return plan.stopInvesting === null ? "Stop investing now" : `Stop investing at ${age(coastsFrom(plan, months))}`;
     if (plan.key === "keep") return `Stop working at ${retirementAge}`;
-    return plan.retires === months[1] ? "Stop working now" : `Stop working at ${age(plan.retires)}`;
+    const [what, at] = plan.key === "coast" ? ["Stop investing", when(coastsFrom(plan, o))] : ["Stop working", when(plan.retires)];
+    return at === "now" ? `${what} now` : `${what} at ${at}`;
   };
   const rows = {};
   for (const plan of result.plans) {
@@ -2809,7 +2809,7 @@ function forecastPlans(store) {
   } else {
     const { coast, fi, safe } = plans;
     cards = [
-      card("coast", "Stop investing", coast.retires && when(coastsFrom(coast, months))),
+      card("coast", "Stop investing", coast.retires && when(coastsFrom(coast, o))),
       card("fi", "Stop working", fi.retires && when(fi.retires)),
       safe ? card("safe", `Even at ${low}`, safe.retires && String(age(safe.retires))) : null,
       card("keep", "At the latest", String(retirementAge)),
@@ -3048,7 +3048,7 @@ function drawWhatIf() {
   state.whatIf.age = age;
   const picked = o.stopAfter(F.monthFromIndex((birthYear + age) * 12 - 1), inTodaysMoney() ? "today" : "nominal");
   const { months, plan } = F.shownUntil(picked, birthYear, chartAge(store));
-  const name = F.monthIndex(plan.retires) <= thisMonth() ? "Stop working now" : `Stop working at ${F.ageIn(plan.retires, birthYear)}`;
+  const name = plan.retires === o.from ? "Stop working now" : `Stop working at ${F.ageIn(plan.retires, birthYear)}`;
   const els = { title: document.getElementById("stop-title"), need: document.getElementById("stop-need"), keys: document.getElementById("stop-keys"), box };
   drawPlan(els, months, planRow(store, o, months, plan, name), { status: true });
 }

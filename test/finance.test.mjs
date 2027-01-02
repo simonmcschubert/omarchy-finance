@@ -4256,3 +4256,15 @@ test("a flat can end what counts now or later, but not what starts at retirement
   const all = F.flatWhatIf(s, { ...FLAT, stops: ["rent", "insurance"] }, "2026-11");
   assert.deepEqual(all.store.expenses.filter((e) => e.id.startsWith("flat-stops-")).map((e) => e.id), ["flat-stops-rent"]);
 });
+
+test("with the FI number reached, every plan that can turn now turns in the first month still open", () => {
+  const s = outlookStore({ value: 900000 * EUR, payIn: 500 * EUR, goal: 300000 * EUR, settings: { birthYear: 1990 } });
+  for (const [now, from] of [["2026-10", "2026-11"], ["2026-11", "2026-11"], ["2027-02", "2027-02"]]) { // values to October 2026
+    const o = F.fiOutlook(s, now);
+    const plan = Object.fromEntries(o.plans().plans.map((p) => [p.key, p]));
+    assert.equal(o.from, from);
+    assert.equal(plan.fi.retires, from, now);
+    assert.equal(plan.coast.stopInvesting === null ? o.plans().months[1] : F.addMonths(plan.coast.stopInvesting, 1), from, now);
+    assert.equal(o.stopAfter(null).plan.retires, from, now);
+  }
+});
