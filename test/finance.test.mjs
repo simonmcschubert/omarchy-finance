@@ -4268,3 +4268,15 @@ test("with the FI number reached, every plan that can turn now turns in the firs
     assert.equal(o.stopAfter(null).plan.retires, from, now);
   }
 });
+
+test("a what-if leaves the pay-in of the latest month with values alone, also when it arrives the month after", () => {
+  // October's pay-in day, Saturday the 31st, moves into November.
+  const s = { ...outlookStore({ value: 10000 * EUR, payIn: 500 * EUR, goal: 3000000 * EUR, rate: 0, settings: { birthYear: 1990, inflation: 0 } }), payInSchedules: [{ from: "2026-01", days: [31] }] };
+  for (const now of ["2026-10", "2026-11"]) {
+    const o = F.fiOutlook(s, now, { extra: () => 500 * EUR });
+    assert.equal(o.payInAt(F.monthIndex("2026-10")), 500 * EUR, now);
+    assert.equal(o.payInAt(F.monthIndex("2026-11")), 0, now);
+    assert.equal(o.valueIn(F.monthIndex("2026-11")), 10500 * EUR, now);
+    assert.equal(o.valueIn(F.monthIndex("2026-12")), 10500 * EUR, now);
+  }
+});

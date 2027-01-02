@@ -2371,7 +2371,7 @@ function openFrom(latest, now) {
 // }
 // extra(index, price), when given, is what a what-if costs more in the month
 // of `index`, in the money of then, where `price` is what 1 of today's
-// money is worth: it comes out of what the plan pays in from now on, never
+// money is worth: it comes out of what the plan pays in from `from` on, never
 // below 0, and below 0 itself it is paid in on top. The phases still show
 // the plan's amounts.
 export function fiOutlook(store, now = currentMonth(), { extra = null, previousSettings = null } = {}) {
@@ -2396,7 +2396,7 @@ export function fiOutlook(store, now = currentMonth(), { extra = null, previousS
   const planned = (index) => plan.at(index) * (rises ? prices(index) : 1);
   // What is left of the plan's pay-in, below 0 when it isn't enough.
   const left = (index) => planned(index) - (extra ? extra(index, prices(index)) : 0);
-  const paidIn = byIndex(first, (index) => (extra && index >= nowIndex ? Math.max(0, left(index)) : planned(index)));
+  const paidIn = byIndex(first, (index) => (extra && index >= open ? Math.max(0, left(index)) : planned(index)));
   const value = last ? last.value : 0;
   const known = last !== null;
   const invested = plan.at(first + 1);
