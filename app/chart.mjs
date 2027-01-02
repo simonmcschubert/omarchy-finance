@@ -272,7 +272,9 @@ export function renderChart(root, options) {
 
   let current = -1;
   function show(i) {
-    current = Math.max(0, Math.min(count - 1, i));
+    const next = Math.max(0, Math.min(count - 1, i));
+    if (next === current) return; // the pointer moved within a month
+    current = next;
     const info = describe(current);
     cross.setAttribute("visibility", "visible");
     cross.setAttribute("x1", x(current));
@@ -600,7 +602,9 @@ export function renderForecast(root, options) {
 
   let current = -1;
   function show(i) {
-    current = Math.max(0, Math.min(last, i));
+    const next = Math.max(0, Math.min(last, i));
+    if (next === current) return; // the pointer moved within a year
+    current = next;
     for (const el of [cross, ...dots]) el.setAttribute("visibility", "visible");
     cross.setAttribute("x1", x(current));
     cross.setAttribute("x2", x(current));

@@ -893,7 +893,15 @@ export function currentMonth(date = new Date()) {
 }
 
 export function daysInMonth(month) {
-  return new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  return daysAt(monthIndex(month));
+}
+
+// The same for a month index.
+function daysAt(index) {
+  const month = index % 12;
+  if (month !== 1) return month === 3 || month === 5 || month === 8 || month === 10 ? 30 : 31;
+  const year = Math.floor(index / 12);
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
 }
 
 const validDay = (month, day) => isWholeIn(day, { min: 1, max: daysInMonth(month) });
@@ -914,32 +922,54 @@ function easterSunday(year) {
 }
 
 // Euro settlement days: https://www.ecb.europa.eu/paym/target/t2/html/index.en.html
-function targetClosed(date) {
-  if (date.getUTCDay() === 0 || date.getUTCDay() === 6) return true;
-  const month = date.getUTCMonth() + 1;
-  const day = date.getUTCDate();
+// For the day `day` of the month index `index`.
+function targetClosed(index, day) {
+  const year = Math.floor(index / 12);
+  const month = (index % 12) + 1;
+  // Not Date.UTC, which takes the years 0 to 99 for 1900 to 1999.
+  const date = new Date(0);
+  const time = date.setUTCFullYear(year, month - 1, day);
+  const weekday = date.getUTCDay();
+  if (weekday === 0 || weekday === 6) return true;
   if (month === 1 || month === 5) return day === 1;
   if (month === 12) return day === 25 || day === 26;
   if (month !== 3 && month !== 4) return false;
-  const sinceEaster = (date.getTime() - easterSunday(date.getUTCFullYear())) / 86400000;
+  const sinceEaster = (time - easterSunday(year)) / 86400000;
   return sinceEaster === -2 || sinceEaster === 1;
 }
 
 // First use the last calendar day if the chosen day doesn't exist, then
 // move forward to the next open day, even into another month or year.
 export function payInDates(schedules, month) {
+  return paymentDays(schedules, monthIndex(month)).map(({ index, day }) => `${monthFromIndex(index)}-${String(day).padStart(2, "0")}`);
+}
+
+// payInDates() for a month index, each as { index: the month it falls in,
+// day }. Kept per schedules: the projections ask for the same months again
+// and again.
+const dayCaches = new WeakMap();
+function paymentDays(schedules, index) {
+  if (!dayCaches.has(schedules)) dayCaches.set(schedules, new Map());
+  const known = dayCaches.get(schedules);
+  if (!known.has(index)) known.set(index, daysOf(schedules, index));
+  return known.get(index);
+}
+function daysOf(schedules, index) {
+  const month = monthFromIndex(index);
   const schedule = schedules.findLast((s) => s.from <= month);
   if (!schedule) return [];
-  const last = daysInMonth(month);
-  return schedule.days.map((day) => {
-    const date = new Date(`${month}-${String(Math.min(day, last)).padStart(2, "0")}T00:00:00Z`);
-    while (targetClosed(date)) date.setUTCDate(date.getUTCDate() + 1);
-    return date.toISOString().slice(0, 10);
+  return schedule.days.map((chosen) => {
+    const date = { index, day: Math.min(chosen, daysAt(index)) };
+    while (targetClosed(date.index, date.day)) {
+      date.day++;
+      if (date.day > daysAt(date.index)) Object.assign(date, { index: date.index + 1, day: 1 });
+    }
+    return date;
   });
 }
 
-// Fraction of a month elapsed at the beginning of a payment day.
-const elapsed = (month, day) => (day - 1) / daysInMonth(month);
+// Fraction of a month (an index) elapsed at the beginning of a payment day.
+const elapsed = (index, day) => (day - 1) / daysAt(index);
 
 // Reads a date as "2026-10-31", "2026.10.31", "31.10.2026" or "31/10/2026" (day and
 // month may have one digit). Returns "YYYY-MM-DD", or null for any other
@@ -1135,15 +1165,112 @@ export function budget(store, index, retirement = retirementIndex(store.settings
   };
 }
 
+// The month indexes, in order and each once, at which a start, an end or an
+// income change moves what `items` come to, for a plan that retires in the
+// month of `retirement`. With `parts`, also the last month of an income that
+// ends on a date.
+function edgesOf(items, birthYear, retirement, { parts = false } = {}) {
+  const edges = new Set();
+  for (const item of items) {
+    if (item.active === false) continue;
+    const { from, until } = itemWindow(item, birthYear, retirement);
+    edges.add(from).add(until);
+    if (parts && item.until?.date) edges.add(until - 1);
+    for (const change of item.changes ?? []) {
+      const at = changeIndex(change, birthYear);
+      if (at > from && at < until) edges.add(at);
+    }
+  }
+  return [...edges].filter(Number.isFinite).sort((a, b) => a - b);
+}
+
+// work(index) for a result that changes only at `edges` (month indexes, in
+// order): worked out once for each stretch of months between two of them.
+function byStretch(edges, work) {
+  const known = [];
+  let k = 0; // the stretch asked for last: the next one is mostly close by
+  return (index) => {
+    // Never (Infinity, without a year of birth) is in no stretch of months:
+    // by then even what has no end is over.
+    if (!Number.isFinite(index)) return work(index);
+    while (k < edges.length && edges[k] <= index) k++;
+    while (k > 0 && edges[k - 1] > index) k--;
+    return (known[k] ??= { result: work(index) }).result;
+  };
+}
+
+// work(index), each month index from `first` on worked out once.
+function byIndex(first, work) {
+  const known = [];
+  return (index) => (index < first ? work(index) : (known[index - first] ??= work(index)));
+}
+
+// work(), worked out once, when first asked for.
+function once(work) {
+  let known = null;
+  return () => (known ??= { result: work() }).result;
+}
+
+// What the portfolio pays once retired, per store and expenses counted:
+// { edges: the months it can change in, need(index, retirement, growth) for
+// an `index` from the retirement on, fiNumbers: fiNumberParts() by month }.
+// From then on, what starts at retirement has started and what ends there has
+// ended, whenever that was: so each stretch between two edges needs the same,
+// but for an Altersvorsorgedepot, which pays what its plan paid in.
+// Stores are never changed, only replaced.
+const retiredCaches = new WeakMap();
+function retiredNeeds(store, { essential = false, minimum = false } = {}) {
+  if (!retiredCaches.has(store)) retiredCaches.set(store, {});
+  const cache = retiredCaches.get(store);
+  const counting = minimum ? "minimum" : essential ? "essential" : "all";
+  if (cache[counting]) return cache[counting];
+  const { birthYear, expectedReturn } = store.settings;
+  const edges = edgesOf([...store.expenses, ...store.income], birthYear, -Infinity, { parts: true });
+  // What an Altersvorsorgedepot pays a month: for good from its age on, the
+  // same every month (depotError). Asked stretch by stretch for one plan.
+  const depots = new Map(store.income.filter(isDepot).map((item) => {
+    let last = {};
+    return [item, (retirement, growth) => {
+      if (last.retirement !== retirement || last.growth !== growth) last = { retirement, growth, paid: monthlyAmount(atDepotIncome(store, item, retirement, growth)) };
+      return last.paid;
+    }];
+  }));
+  const stretch = byStretch(edges, (index) => {
+    const counts = (item) => countsIn(item, index, birthYear, index);
+    const costs = monthlyCosts(store, store.expenses.filter(counts), true, essential || minimum);
+    const total = minimum ? costs.regular : costs.total;
+    const items = store.income.filter(counts);
+    const income = items.map((item) => (depots.has(item) ? 0 : monthlyAmount(incomeAt(item, index, birthYear))));
+    const open = items.flatMap((item, at) => (depots.has(item) ? [{ at, paid: depots.get(item) }] : []));
+    if (!open.length) return Math.max(0, total - sum(income));
+    return (retirement, growth) => {
+      // In its place: added up in another order, the sum could differ in
+      // its last digit.
+      for (const { at, paid } of open) income[at] = paid(retirement, growth);
+      return Math.max(0, total - sum(income));
+    };
+  });
+  return cache[counting] = {
+    edges,
+    need(index, retirement, growth = expectedReturn) {
+      const need = stretch(index);
+      return typeof need === "function" ? need(retirement, growth) : need;
+    },
+    fiNumbers: new Map(),
+  };
+}
+
 // budget(store, index, retirement).need, or .essentialNeed with essential,
-// without the lists: the projections ask for it month after month. An
-// Altersvorsorgedepot grows by `growth` % a year (the expected return by
-// default), as budget() has it. With minimum (Barebones FI), only the
-// minimum living costs less the income: no purchases, trips or buffer.
+// without the lists. An Altersvorsorgedepot grows by `growth` % a year (the
+// expected return by default), as budget() has it. With minimum (Barebones
+// FI), only the minimum living costs less the income: no purchases, trips or
+// buffer. Fast once retired (retiredNeeds), where the projections ask for it
+// month after month.
 export function needIn(store, index, retirement, { essential = false, minimum = false, growth } = {}) {
+  if (index >= retirement) return retiredNeeds(store, { essential, minimum }).need(index, retirement, growth);
   const { birthYear } = store.settings;
   const counts = (item) => countsIn(item, index, birthYear, retirement);
-  const expenses = monthlyCosts(store, store.expenses.filter(counts), index >= retirement, essential || minimum);
+  const expenses = monthlyCosts(store, store.expenses.filter(counts), false, essential || minimum);
   const income = sum(incomeIn(store, retirement, growth).filter(counts).map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
   return Math.max(0, (minimum ? expenses.regular : expenses.total) - income);
 }
@@ -1170,6 +1297,17 @@ function sum(values) {
 // simultaneous payments in and out can be distinguished for total return.
 // Only invested accounts count; see netWorthSeries for all of them.
 export function portfolioSeries(store) {
+  const { records, accounts, payInSchedules } = store;
+  const known = seriesCaches.get(records);
+  if (known && known.accounts === accounts && known.payInSchedules === payInSchedules) return known.series;
+  const series = seriesIn(store);
+  seriesCaches.set(records, { accounts, payInSchedules, series });
+  return series;
+}
+// The last one per list of records: every outlook of a what-if starts from
+// the same one.
+const seriesCaches = new WeakMap();
+function seriesIn(store) {
   const portfolio = new Set(store.accounts.filter((a) => (a.kind ?? "invested") === "invested").map((a) => a.id));
   const records = store.records.filter((record) => portfolio.has(record.account));
   if (records.length === 0) return [];
@@ -1210,10 +1348,9 @@ export function portfolioSeries(store) {
     if (deposits > 0 && store.payInSchedules?.length) {
       // Entered totals are for the month they arrived. Include any date
       // carried over from last month, without inventing a second deposit.
-      const dates = [addMonths(month, -1), month].flatMap((m) => payInDates(store.payInSchedules, m))
-        .filter((date) => date.startsWith(month));
+      const dates = [index - 1, index].flatMap((i) => paymentDays(store.payInSchedules, i)).filter((date) => date.index === index);
       if (dates.length) {
-        row.flows = dates.map((date) => ({ at: elapsed(month, Number(date.slice(-2))), amount: deposits / dates.length }));
+        row.flows = dates.map(({ day }) => ({ at: elapsed(index, day), amount: deposits / dates.length }));
         const other = invested - before - deposits;
         if (other) row.flows.push({ at: 0.5, amount: other });
       }
@@ -1362,7 +1499,7 @@ export function deflated(amount, inflation, months) {
 // With `until` (a month), it goes on to that month with its last value, as
 // the portfolio counts it, so its returns cover the same months.
 export function accountSeries(store, accountId, until = null) {
-  const series = portfolioSeries({
+  const series = seriesIn({
     ...store,
     accounts: store.accounts.filter((a) => a.id === accountId).map((a) => ({ ...a, kind: "invested" })),
     records: store.records.filter((r) => r.account === accountId),
@@ -1454,16 +1591,20 @@ export function moneyWeighted(series) {
   // of those, which leaves the sign alone and keeps every term finite over
   // long histories.
   const npvSign = (g) => {
-    const exponents = flows.map((f) => -g * f.at);
-    const top = Math.max(...exponents);
-    return Math.sign(flows.reduce((total, f, i) => total + f.amount * Math.exp(exponents[i] - top), 0));
+    let top = -Infinity;
+    for (const f of flows) top = Math.max(top, -g * f.at);
+    let total = 0;
+    for (const f of flows) total += f.amount * Math.exp(-g * f.at - top);
+    return Math.sign(total);
   };
   let low = Math.log(1e-4);
   let high = Math.log(11);
-  if (npvSign(low) === npvSign(high)) return null;
+  const lowSign = npvSign(low);
+  if (lowSign === npvSign(high)) return null;
   for (let i = 0; i < 200; i++) {
     const mid = (low + high) / 2;
-    if (npvSign(mid) === npvSign(low)) low = mid;
+    if (mid === low || mid === high) break; // as close as numbers get
+    if (npvSign(mid) === lowSign) low = mid;
     else high = mid;
   }
   const months = series.length - 1;
@@ -1541,29 +1682,17 @@ export function missingMonths(latest, now = currentMonth()) {
 export const RETURN_SPREAD = 2;
 
 // The months after `retirement` (indexes) in which what the portfolio pays
-// can change: where an expense or income starts or ends, or income changes.
-// With `parts`, also the last month of an income that ends on a date.
-function changesAfter(store, retirement, { parts = false } = {}) {
-  const { birthYear } = store.settings;
-  const changes = new Set();
-  for (const item of [...store.expenses, ...store.income]) {
-    if (item.active === false) continue;
-    const { from, until } = itemWindow(item, birthYear, retirement);
-    for (const at of [from, until, ...(parts && item.until?.date ? [until - 1] : [])]) if (Number.isFinite(at) && at > retirement) changes.add(at);
-    for (const change of item.changes ?? []) {
-      const at = changeIndex(change, birthYear);
-      if (at > retirement && at > from && at < until) changes.add(at);
-    }
-  }
-  return [...changes].sort((a, b) => a - b);
-}
+// can change: where an expense or income starts or ends, or income changes
+// (edgesOf).
+const changesAfter = (store, retirement, options) =>
+  edgesOf([...store.expenses, ...store.income], store.settings.birthYear, retirement, options).filter((at) => at > retirement);
 
 // The planned one-offs of the month of `index`, added up: what is paid in
 // (or out, below 0) once, in today's money. With `out`, only those taken
 // out.
 export function oneOffsIn(store, index, { out = false, factor = 1 } = {}) {
   return sum(store.events.filter((event) => monthIndex(event.month) === index && (!out || event.amount < 0))
-    .map((event) => event.day ? event.amount * factor ** (1 - elapsed(event.month, event.day)) : event.amount));
+    .map((event) => event.day ? event.amount * factor ** (1 - elapsed(index, event.day)) : event.amount));
 }
 
 // The FI number if retirement starts in the month of `index`, in today's
@@ -1576,40 +1705,30 @@ export function oneOffsIn(store, index, { out = false, factor = 1 } = {}) {
 // essential: Lean FI's; minimum: Barebones FI's.
 // Returns { fiNumber, long, extra, from (the month index of the last
 // change, or `index`) }.
-export function fiNumberParts(store, index, { essential = false, minimum = false } = {}) {
-  const cache = fiCache(store);
-  const key = `${index} ${essential} ${minimum}`;
-  if (cache.has(key)) return cache.get(key);
+export function fiNumberParts(store, index, options) {
+  const { edges, need, fiNumbers } = retiredNeeds(store, options);
+  if (fiNumbers.has(index)) return fiNumbers.get(index);
   const months = 12 * (100 / store.settings.withdrawalRate);
-  const need = (at) => needIn(store, at, index, { essential, minimum });
-  const changes = changesAfter(store, index, { parts: true });
-  const from = changes.at(-1) ?? index;
-  const long = need(from);
+  const from = Math.max(index, edges.at(-1) ?? index);
+  const long = need(from, index);
   let extra = 0;
   let most = long;
   let start = index;
-  for (const end of changes) {
-    const paid = need(start);
+  for (const end of edges) {
+    if (end <= index) continue;
+    const paid = need(start, index);
     most = Math.max(most, paid);
     extra += Math.max(0, paid - long) * (end - start);
     start = end;
   }
   const fiNumber = Math.min(long * months + extra, most * months);
   const parts = { fiNumber, long, extra: fiNumber - long * months, from };
-  cache.set(key, parts);
+  fiNumbers.set(index, parts);
   return parts;
 }
 
 export function fiNumberIn(store, index, options) {
   return fiNumberParts(store, index, options).fiNumber;
-}
-
-// FI numbers once worked out, per store: projections ask for the same months
-// again and again. Stores are never changed, only replaced.
-const fiCaches = new WeakMap();
-function fiCache(store) {
-  if (!fiCaches.has(store)) fiCaches.set(store, new Map());
-  return fiCaches.get(store);
 }
 
 // ---------------------------------------------------------------- Germany
@@ -1708,7 +1827,7 @@ function depotBase(store, depot) {
   return { index, value: own ? own.value : 0, own: own !== null, today: portfolio ? monthIndex(portfolio.month) : index };
 }
 
-// Worked out once per store, item, last month paid in and growth: an item
+// Worked out once per store, item, growth and last month paid in: an item
 // being typed is a new one each time.
 const depotCaches = new WeakMap();
 
@@ -1735,8 +1854,8 @@ export function depotIncome(store, item, retirement, growth = store.settings.exp
   if (birthYear === null) return null;
   if (!depotCaches.has(store)) depotCaches.set(store, new WeakMap());
   const items = depotCaches.get(store);
-  if (!items.has(item)) items.set(item, { base: depotBase(store, item.depot), results: new Map() });
-  const { base, results } = items.get(item);
+  if (!items.has(item)) items.set(item, { base: depotBase(store, item.depot), growths: new Map() });
+  const { base, growths } = items.get(item);
   const d = item.depot;
   const r = DEPOT_RULES;
   const start = Math.max((birthYear + item.from.age) * 12, base.index + 1);
@@ -1746,7 +1865,9 @@ export function depotIncome(store, item, retirement, growth = store.settings.exp
   // The first month whose Zulagen are still to come: its year's January,
   // when its value holds what was paid in since.
   const firstCounted = base.own ? Math.max(Math.floor(base.index / 12) * 12, opens) : firstPaid;
-  const key = `${Math.max(lastPaid, firstCounted - 1)} ${growth}`;
+  if (!growths.has(growth)) growths.set(growth, { results: new Map(), years: new Map() });
+  const { results, years } = growths.get(growth);
+  const key = Math.max(lastPaid, firstCounted - 1);
   if (results.has(key)) return results.get(key);
   const end = Math.max((birthYear + lifeExpectancy + 1) * 12, (birthYear + r.payoutUntil) * 12);
   const factor = 1 + monthlyRate(growth - d.costs);
@@ -1760,10 +1881,19 @@ export function depotIncome(store, item, retirement, growth = store.settings.exp
     const n = lastPaid - firstPaid + 1;
     value += grown(d.contribution, lastPaid) * (factor === 1 ? n : (factor ** n - 1) / (factor - 1));
   }
-  // Each year's Zulagen, at the start of the January after.
+  // Each year's Zulagen, at the start of the January after. A year paid in
+  // to its end brings the same whenever the plan retires after it.
   for (let year = Math.floor(firstCounted / 12); year <= Math.floor(lastPaid / 12); year++) {
+    const whole = lastPaid >= year * 12 + 11;
+    if (whole && years.has(year)) {
+      value += years.get(year);
+      continue;
+    }
     const months = Math.min(lastPaid, year * 12 + 11) - Math.max(firstCounted, year * 12) + 1;
-    if (months > 0) value += grown(allowanceOf(year, months), (year + 1) * 12 - 1);
+    if (months <= 0) continue;
+    const allowance = grown(allowanceOf(year, months), (year + 1) * 12 - 1);
+    if (whole) years.set(year, allowance);
+    value += allowance;
   }
   const months = Math.max(0, end - start);
   const today = deflated(value, inflation, start - 1 - base.today);
@@ -1788,16 +1918,9 @@ export function depotIncome(store, item, retirement, growth = store.settings.exp
 // works out for them, the rest what was entered.
 export function incomeIn(store, retirement, growth = store.settings.expectedReturn) {
   if (!store.income.some(isDepot)) return store.income;
-  if (!incomeCaches.has(store)) incomeCaches.set(store, new Map());
-  const cache = incomeCaches.get(store);
-  const key = `${retirement} ${growth}`;
-  if (!cache.has(key)) cache.set(key, store.income.map((item) => (isDepot(item) ? { ...item, amount: depotIncome(store, item, retirement, growth)?.net ?? 0 } : item)));
-  return cache.get(key);
+  return store.income.map((item) => (isDepot(item) ? atDepotIncome(store, item, retirement, growth) : item));
 }
-
-// incomeIn()'s lists, per store, retirement and growth: the projections ask
-// for them month after month.
-const incomeCaches = new WeakMap();
+const atDepotIncome = (store, item, retirement, growth) => ({ ...item, amount: depotIncome(store, item, retirement, growth)?.net ?? 0 });
 
 // Current numbers for the dashboard, for the month `now`. Amounts are in
 // cents and may carry fractions of a cent; round when displaying. Ratios
@@ -1921,16 +2044,37 @@ export function ageIn(month, birthYear) {
 
 // The value at month end of one unit scheduled this month, and of the
 // part of last month's payment that rolled into this one. Undated plans
-// retain the original month-end convention.
-function paymentWeights(schedules, index, factor) {
-  const month = monthFromIndex(index);
-  const weight = (source) => {
-    const dates = payInDates(schedules, source);
-    if (!dates.length) return source === month ? 1 : 0;
-    return sum(dates.map((date) => date.startsWith(month)
-      ? factor ** (1 - elapsed(month, Number(date.slice(-2)))) / dates.length : 0));
-  };
-  return { current: weight(month), carried: weight(monthFromIndex(index - 1)) };
+// retain the original month-end convention. Kept per schedules and factor, as
+// every projection asks for the same months.
+const weightCaches = new WeakMap();
+function paymentWeights(schedules, factor) {
+  if (!weightCaches.has(schedules)) weightCaches.set(schedules, { parts: new Map(), factors: new Map() });
+  const { parts, factors } = weightCaches.get(schedules);
+  if (!factors.has(factor)) {
+    const known = new Map();
+    const weight = ({ rest, dates }) => {
+      let total = 0;
+      for (const part of rest) total += factor ** part / dates;
+      return total;
+    };
+    factors.set(factor, (index) => {
+      let weights = known.get(index);
+      if (weights) return weights;
+      if (!parts.has(index)) parts.set(index, { current: paymentParts(schedules, index, index), carried: paymentParts(schedules, index - 1, index) });
+      const { current, carried } = parts.get(index);
+      known.set(index, weights = { current: weight(current), carried: weight(carried) });
+      return weights;
+    });
+  }
+  return factors.get(factor);
+}
+// The payment of the month `source` that arrives in the month of `index`:
+// the part of the month that is left after each of its dates in it (rest),
+// out of how many dates it has.
+function paymentParts(schedules, source, index) {
+  const dates = paymentDays(schedules, source);
+  if (!dates.length) return { rest: source === index ? [0] : [], dates: 1 };
+  return { rest: dates.filter((date) => date.index === index).map(({ day }) => 1 - elapsed(index, day)), dates: dates.length };
 }
 
 // Month by month, from the value at the end of month `start` on, for the
@@ -1983,6 +2127,27 @@ function paymentWeights(schedules, index, factor) {
 // the money to last to the end, with what this run pays in and takes out
 // after it (0: any value lasts; one-offs taken out count in full) }.
 export function forecast(params) {
+  const { months, retirement, goal, fiAtRetirement, coastNumber, plan } = projection(params);
+  return {
+    months: months(),
+    retirement,
+    goal: goal(),
+    fiAtRetirement: fiAtRetirement(),
+    coastNumber: coastNumber(),
+    plans: Object.fromEntries(PLANS.map((key) => {
+      const { values, coastMonth, fiMonth, atRetirement, runsOut, needs } = plan(key);
+      return [key, { values, coastMonth: coastMonth(), fiMonth, atRetirement, runsOut, needs: needs() }];
+    })),
+  };
+}
+
+// forecast() with each part worked out only when it is asked for: most ask
+// for one plan, and not for what Coast FI or lasting takes. The same as
+// forecast() returns, but months, goal, fiAtRetirement and coastNumber are
+// functions, as are coastMonth and needs of plan(key), one of the plans.
+// length is how many months are shown. fiMonth() is that of plan("fi"), and
+// fiRunsOut() its runsOut, without going on once they are known.
+function projection(params) {
   const { start, value, expenses, fiNumber, birthYear, retirementAge, lifeExpectancy, growth, inflation = 0, contribution, coastContribution } = params;
   const need = params.need ?? (() => expenses);
   const goal = params.goal ?? (() => fiNumber);
@@ -1995,11 +2160,11 @@ export function forecast(params) {
   const prior = params.prior;
   const factorAt = prior ? (index) => index < prior.from ? prior.factor : factor : () => factor;
   const prices = params.prices ?? ((index) => inflated(1, inflation, index - first));
-  const weights = new Map();
+  const weights = params.schedules?.length ? paymentWeights(params.schedules, factor) : null;
+  const priorWeights = weights && prior ? paymentWeights(params.schedules, prior.factor) : null;
   const paymentAt = (index, current, previous) => {
-    if (!params.schedules?.length) return current;
-    if (!weights.has(index)) weights.set(index, paymentWeights(params.schedules, index, factorAt(index)));
-    const w = weights.get(index);
+    if (!weights) return current;
+    const w = prior && index < prior.from ? priorWeights(index) : weights(index);
     return current * w.current + previous * w.carried;
   };
   const retires = birthYear != null;
@@ -2015,34 +2180,37 @@ export function forecast(params) {
   const onceAt = (index) => oneOffs(index, factorAt(index)) * prices(index);
   // The value at the end of the month before retirement is what has to
   // reach the FI number of retiring then.
-  const fiAtRetirement = retires ? goal(retirement) * prices(retirement - 1) : null;
+  const ahead = retires && first < retirement;
+  const fiAtRetirement = once(() => (ahead ? goal(retirement) * prices(retirement - 1) : null));
 
   // Work back from retirement. Each month must be able to cover its
   // withdrawals and leave enough for the following month. Positive one-offs
   // only help once they arrive.
-  const coastNeeds = [];
-  if (retires && retirement > first) coastNeeds[retirement - 1 - first] = fiAtRetirement;
-  for (let index = retirement - 1, required = fiAtRetirement; retires && index > first; index--) {
-    const withdrawal = -takenOut(index, factorAt(index)) * prices(index);
-    // At the turn, any payment still due from the preceding month was
-    // scheduled at the full amount. Earlier turns already coast then.
-    const before = (previous) => Math.max(0, (required + withdrawal - paymentAt(index, coastContribution, previous)) / factorAt(index));
-    coastNeeds[index - 1 - first] = before(params.schedules?.length ? paidIn(index - 1) : 0);
-    required = before(coastContribution);
-  }
+  const coastNeeds = once(() => {
+    const coastNeeds = [];
+    if (!ahead) return coastNeeds;
+    coastNeeds.length = retirement - first;
+    let required = coastNeeds[retirement - 1 - first] = fiAtRetirement();
+    for (let index = retirement - 1; index > first; index--) {
+      const withdrawal = -takenOut(index, factorAt(index)) * prices(index);
+      // At the turn, any payment still due from the preceding month was
+      // scheduled at the full amount. Earlier turns already coast then.
+      const before = (previous) => Math.max(0, (required + withdrawal - paymentAt(index, coastContribution, previous)) / factorAt(index));
+      coastNeeds[index - 1 - first] = before(weights ? paidIn(index - 1) : 0);
+      required = before(coastContribution);
+    }
+    return coastNeeds;
+  });
 
-  const months = [];
-  const goals = [];
-  for (let index = first; index <= lastShown; index++) {
-    months.push(monthFromIndex(index));
-    goals.push(goalAt(index));
-  }
+  const length = lastShown - first + 1;
+  const shown = (work) => once(() => Array.from({ length }, (_, k) => work(first + k)));
 
-  const run = (plan) => {
+  // until: what to stop at once it is known, "fiMonth" or "runsOut".
+  const run = (plan, until = null) => {
     let v = value;
-    let previous = params.schedules?.length && first < retirement ? paidIn(first) : 0;
+    let previous = weights && first < retirement ? paidIn(first) : 0;
     let phase = "full"; // "full", "coast" (the smaller amount), or "out" (withdrawing)
-    let coastMonth = null;
+    let coastMonth = null; // the coast plan's: the others don't turn there
     let fiMonth = null;
     // Retired at the start with nothing left: empty from the start, as
     // the loop below counts any retired month that ends with nothing.
@@ -2069,9 +2237,9 @@ export function forecast(params) {
         }
         return;
       }
-      if (retires && coastMonth === null && v >= coastNeeds[index - first]) {
+      if (plan === "coast" && retires && coastMonth === null && v >= coastNeeds()[index - first]) {
         coastMonth = monthFromIndex(index);
-        if (plan === "coast" && phase === "full") phase = "coast";
+        phase = "coast";
       }
       if (fiMonth === null && v >= goal(index + 1) * prices(index)) {
         fiMonth = monthFromIndex(index);
@@ -2097,43 +2265,64 @@ export function forecast(params) {
       if (index === retirement - 1) atRetirement = v;
       values.push(v);
       check(index);
+      if (until === "fiMonth" && (fiMonth !== null || index >= retirement)) break;
+      if (until === "runsOut" && runsOut !== null) break;
     }
-    // From the end back: what a month-end value has to be more than so
-    // that the next month's starts with what that one needs.
-    const needs = values.map(() => 0);
-    for (let k = values.length - 1; k > 0; k--) needs[k - 1] = Math.max(0, (needs[k] - flows[k]) / factorAt(first + k));
-    return { values, coastMonth, fiMonth, atRetirement, runsOut, needs };
+    return {
+      values,
+      fiMonth,
+      atRetirement,
+      runsOut,
+      // The first month whose value would do for Coast FI, also when the
+      // plan doesn't turn there.
+      coastMonth: once(() => {
+        if (plan === "coast" || fixed || !retires) return coastMonth;
+        const end = Math.min(retirement, lastShown + 1);
+        for (let index = Math.max(first, params.earliest ?? first); index < end; index++) {
+          if (values[index - first] >= coastNeeds()[index - first]) return monthFromIndex(index);
+        }
+        return null;
+      }),
+      // From the end back: what a month-end value has to be more than so
+      // that the next month's starts with what that one needs.
+      needs: once(() => {
+        const needs = values.map(() => 0);
+        for (let k = values.length - 1; k > 0; k--) needs[k - 1] = Math.max(0, (needs[k] - flows[k]) / factorAt(first + k));
+        return needs;
+      }),
+    };
   };
 
-  const ahead = retires && first < retirement;
+  const plans = new Map();
+  const fiMonth = once(() => (plans.get("fi") ?? run("fi", "fiMonth")).fiMonth);
+  const fiRunsOut = once(() => (plans.get("fi") ?? run("fi", "runsOut")).runsOut);
   return {
-    months,
+    length,
+    fiMonth,
+    fiRunsOut,
+    months: shown(monthFromIndex),
     retirement: retires ? monthFromIndex(retirement) : null,
-    goal: goals,
-    fiAtRetirement: ahead ? fiAtRetirement : null,
+    goal: shown(goalAt),
+    fiAtRetirement,
     // What the portfolio needs at the end of `start` for Coast FI then:
     // grown to when retirement starts, with coastContribution, it reaches
     // fiAtRetirement and pays each one-off taken out in its month. 0 when
     // coastContribution does that on its own; null if retirement has
     // started, or without one.
-    coastNumber: ahead ? coastNeeds[0] : null,
-    plans: Object.fromEntries(PLANS.map((plan) => [plan, run(plan)])),
+    coastNumber: () => (ahead ? coastNeeds()[0] : null),
+    plan(key) {
+      if (!plans.has(key)) plans.set(key, run(key));
+      return plans.get(key);
+    },
   };
 }
 
-// A forecast with every amount in the money of its first month (today's
-// money): values, the FI number, and those when retirement starts.
-function inTodaysMoney(result, inflation) {
-  const first = monthIndex(result.months[0]);
-  const before = result.retirement === null ? 0 : monthIndex(result.retirement) - 1 - first; // when retirement starts
-  const at = (value, months) => (value === null ? null : deflated(value, inflation, months));
-  return {
-    ...result,
-    goal: result.goal.map(at),
-    fiAtRetirement: at(result.fiAtRetirement, before),
-    plans: Object.fromEntries(Object.entries(result.plans).map(([name, plan]) =>
-      [name, { ...plan, values: plan.values.map(at), needs: plan.needs.map(at), atRetirement: at(plan.atRetirement, before) }])),
-  };
+// Takes the inflation out of an amount `months` after the start, as
+// deflated() does; null stays null.
+function deflator(inflation) {
+  const step = 1 + monthlyRate(inflation);
+  const by = byIndex(0, (months) => step ** months);
+  return (amount, months) => (amount === null ? null : amount / by(months));
 }
 
 // The income with Flatshare income that ends at retirement going on for good.
@@ -2187,13 +2376,13 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
   const rises = store.settings.payInsRiseWithInflation;
   const prior = previousSettings && nowIndex > first + 1
     ? { from: nowIndex, factor: 1 + monthlyRate(previousSettings.expectedReturn) } : null;
-  const prices = (index) => {
+  const prices = byIndex(first, (index) => {
     if (!prior) return inflated(1, inflation, index - first);
     const end = Math.min(index, prior.from - 1);
     return inflated(1, previousSettings.inflation, end - first) * inflated(1, inflation, index - end);
-  };
+  });
   const planned = (index) => plan.at(index) * (rises ? prices(index) : 1);
-  const paidIn = (index) => adjust && index >= nowIndex ? adjust(index, planned(index)) : planned(index);
+  const paidIn = byIndex(first, (index) => (adjust && index >= nowIndex ? adjust(index, planned(index)) : planned(index)));
   const value = last ? last.value : 0;
   const known = last !== null;
   const invested = plan.at(first + 1);
@@ -2206,50 +2395,75 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
   const fiNumber = goal({})(first + 1);
 
   // What the portfolio pays in a month, retired from `from`, at `growth`
-  // ("low", "mid" or "high", for an Altersvorsorgedepot): the same in
-  // every run at that growth, so worked out once; without a depot, the
-  // same at every growth.
-  const needs = new Map();
-  const depot = store.income.some(isDepot);
-  const need = (growth) => (index, from) => {
-    const key = depot ? `${index} ${from} ${growth}` : `${index} ${from}`;
-    if (!needs.has(key)) needs.set(key, needIn(store, index, from, { growth: rates[growth] }));
-    return needs.get(key);
-  };
-  // forecast() runs, and plans() in each money, once each.
+  // ("low", "mid" or "high", for an Altersvorsorgedepot).
+  const retiredNeed = retiredNeeds(store).need;
+  const need = (growth) => (index, from) => retiredNeed(index, from, rates[growth]);
+  // Most months have no one-off.
+  const eventMonths = new Set(store.events.map((event) => monthIndex(event.month)));
+  const oneOffs = (index, options) => (eventMonths.has(index) ? oneOffsIn(store, index, options) : 0);
+  // projection()s, and plans() and path() in each money, once each.
   const runs = new Map();
   const plansIn = new Map();
+  const pathsIn = new Map();
   // payIn, when given, replaces the pay-in plan from now on
   // (whole cents, rising with inflation as the plan's amounts do).
   const run = ({ essential = false, minimum = false, sharing = false, growth = "mid", coastContribution = 0, fixed = null, payIn: flat = null } = {}) => {
     const key = `${essential} ${minimum} ${sharing} ${growth} ${coastContribution} ${fixed?.coast} ${fixed?.fi} ${flat}`;
     if (!runs.has(key)) {
-      runs.set(key, forecast({
+      runs.set(key, projection({
         start, value, birthYear, retirementAge, lifeExpectancy, inflation, coastContribution, fixed,
         schedules: store.payInSchedules, earliest: nowIndex - 1, prior, prices,
         contribution: (index) => flat === null || index < nowIndex || index <= first ? paidIn(index) : flat * (rises ? prices(index) : 1),
         growth: rates[growth],
         need: need(growth),
         goal: goal({ essential, minimum, sharing }),
-        oneOffs: (index, factor) => oneOffsIn(store, index, { factor }),
-        takenOut: (index, factor) => oneOffsIn(store, index, { out: true, factor }),
+        oneOffs: (index, factor) => oneOffs(index, { factor }),
+        takenOut: (index, factor) => oneOffs(index, { out: true, factor }),
       }));
     }
     return runs.get(key);
   };
   // A recorded balance can already meet a milestone, even when the
   // earliest month the plan can change course is later.
-  const fiMonth = (result, number) => (value >= number ? start : retired ? null : result.plans.fi.fiMonth);
-  const inMoney = (result, kind) => (kind === "today" ? inTodaysMoney(result, inflation) : result);
+  const fiMonth = (result, number) => (value >= number ? start : retired ? null : result.fiMonth());
+  // An amount `months` after start, in "nominal" money or "today"'s.
+  const todays = deflator(inflation);
+  const inMoney = (kind) => (kind === "today" ? todays : (amount) => amount);
   // When the Stop working plan of a run stops: the month after FI, or null
   // when FI doesn't come before the month before retirement.
   const stops = (result) => {
-    const month = result.plans.fi.fiMonth;
+    const month = result.fiMonth();
     return month !== null && monthIndex(month) + 1 < retirement ? monthFromIndex(monthIndex(month) + 1) : null;
   };
   // The runs at each growth with the dates of `fixed` ({ coast, fi }), as
   // plans() runs them.
   const runsWith = (fixed) => Object.fromEntries(GROWTHS.map((g) => [g, run({ growth: g, coastContribution: store.settings.coastPayIn, fixed })]));
+
+  // A plan happens when it changes course before retirement: FI or
+  // Coast FI in the last month before it would change nothing.
+  const happens = (month) => month !== null && monthIndex(month) + 1 < retirement;
+  // When the plans of plans() turn: main, the run at the expected return;
+  // fixed, its dates; results, the runs at each growth with those dates; and
+  // safe(), the last month worked for a safe plan (December before the age
+  // it stops at): undefined when it isn't needed (Retire early lasts at the
+  // low growth, or doesn't happen), null when no age before retirement
+  // lasts.
+  const turns = once(() => {
+    const coastContribution = store.settings.coastPayIn;
+    const main = run({ coastContribution });
+    const fixed = { coast: main.plan("coast").coastMonth(), fi: main.fiMonth() };
+    const results = { ...runsWith(fixed), mid: main };
+    const safe = once(() => {
+      if (!happens(fixed.fi) || results.low.fiRunsOut() === null) return undefined;
+      const from = ageIn(monthFromIndex(monthIndex(fixed.fi) + 1), birthYear) + 1;
+      for (let age = from; (birthYear + age) * 12 < retirement; age++) {
+        const last = monthFromIndex((birthYear + age) * 12 - 1);
+        if (run({ growth: "low", coastContribution, fixed: { coast: null, fi: last } }).fiRunsOut() === null) return last;
+      }
+      return null;
+    });
+    return { main, fixed, results, safe };
+  });
 
   // What plans() and stopAfter() describe their plans with, their values in
   // "nominal" money or "today"'s; n: how many months are shown.
@@ -2300,13 +2514,13 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
     // A plan `key` as forecast() ran it as `plan` in the runs of `set`.
     const describe = (key, stopInvesting, retires, phases, set, plan = key) => {
       const turn = stopInvesting === null ? 0 : monthIndex(stopInvesting) - first;
-      const runs = Object.fromEntries(GROWTHS.map((g) => [g, inMoney(set[g], kind).plans[plan]]));
-      const each = (f) => Object.fromEntries(GROWTHS.map((g) => [g, f(runs[g], g)]));
+      const amount = inMoney(kind);
+      const each = (f) => Object.fromEntries(GROWTHS.map((g) => [g, f(set[g].plan(plan))]));
       return {
         key, stopInvesting, retires,
-        values: each((run) => run.values),
-        runsOut: each((_, g) => set[g].plans[plan].runsOut),
-        lastsWith: each((run) => run.needs[turn]),
+        values: each((run) => run.values.map(amount)),
+        runsOut: each((run) => run.runsOut),
+        lastsWith: each((run) => amount(run.needs()[turn], turn)),
         phases: phases.filter((p) => p.to > p.from),
       };
     };
@@ -2360,12 +2574,12 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
           months: month === null ? null : monthIndex(month) - first,
         };
       };
-      const coast = (number, month = value >= number ? start : main.plans.coast.coastMonth) => ({
+      const coast = (number, month = value >= number ? start : main.plan("coast").coastMonth()) => ({
         fiNumber: number,
         progress: known ? (number > 0 ? value / number : 1) : null,
         month: known ? month : null,
         months: known && month !== null ? monthIndex(month) - first : null,
-        fiAtRetirement: main.fiAtRetirement,
+        fiAtRetirement: main.fiAtRetirement(),
       });
       const regular = store.expenses.some((item) => item.active !== false && item.essential);
       const essential = regular || store.purchases.some((item) => item.essential && item.retirementMonths !== 0);
@@ -2373,7 +2587,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       const minimum = goal({ minimum: true })(first + 1);
       const sharing = goal({ essential, sharing: true })(first + 1);
       return {
-        coast: main.coastNumber === null || !(fiNumber > 0) ? null : coast(main.coastNumber),
+        coast: main.coastNumber() === null || !(fiNumber > 0) ? null : coast(main.coastNumber()),
         barebones: regular && minimum < lean.fiNumber ? milestone(minimum, run({ minimum: true })) : null,
         flatshare: lean && nowIndex < retirement && sharing < lean.fiNumber ? milestone(sharing, run({ essential, sharing: true })) : null,
         lean,
@@ -2394,6 +2608,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
     // None when the portfolio is at FI already.
     path(kind = "nominal") {
       if (!(fiNumber > 0)) return null;
+      if (pathsIn.has(kind)) return pathsIn.get(kind);
       const results = Object.fromEntries(GROWTHS.map((g) => [g, run({ growth: g })]));
       const reach = Object.fromEntries(GROWTHS.map((g) => [g, fiMonth(results[g], fiNumber)]));
       const after = (month) => (month === null ? null : monthIndex(month) - first);
@@ -2405,21 +2620,42 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       // latest FI date.
       const cap = Math.max(MAX_PROJECTION_MONTHS, Math.ceil((after(reach.low ?? reach.mid ?? reach.high) ?? 0) * 1.1));
       const count = reach.mid === start ? 0
-        : Math.min(cap, Math.max(12, Math.ceil(shown * 1.1)), retirement - 1 - first, results.mid.months.length - 1);
-      const lines = Object.fromEntries(GROWTHS.map((g) => [g, inMoney(results[g], kind)]));
-      const target = (k) => (kind === "today" ? goal(false)(first + k + 1) : inflated(goal(false)(first + k + 1), inflation, k));
+        : Math.min(cap, Math.max(12, Math.ceil(shown * 1.1)), retirement - 1 - first, results.mid.length - 1);
+      const line = (g, k) => inMoney(kind)(results[g].plan("keep").values[k], k);
+      const target = (k) => (kind === "today" ? goal({})(first + k + 1) : inflated(goal({})(first + k + 1), inflation, k));
       const points = [];
       for (let k = 1; k <= count; k++) {
-        points.push({ month: monthFromIndex(first + k), low: lines.low.plans.keep.values[k], mid: lines.mid.plans.keep.values[k], high: lines.high.plans.keep.values[k], goal: target(k) });
+        points.push({ month: monthFromIndex(first + k), low: line("low", k), mid: line("mid", k), high: line("high", k), goal: target(k) });
       }
-      return { rates, reach, points };
+      const path = { rates, reach, points };
+      pathsIn.set(kind, path);
+      return path;
+    },
+
+    // What plan `key` ("keep", "coast" or "fi") is worth at the end of the
+    // month `index`, at the expected return, in today's money.
+    valueIn(index, key = "keep") {
+      return todays(run({ coastContribution: store.settings.coastPayIn }).plan(key).values[index - first], index - first);
     },
 
     // forecast() at `growth` ("low", "mid" or "high"), investing
     // `coastContribution` a month after Coast FI (the coast pay-in from
     // Settings unless given), in "nominal" money or "today"'s.
     forecast({ growth = "mid", coastContribution = store.settings.coastPayIn, money: kind = "nominal" } = {}) {
-      return inMoney(run({ growth, coastContribution }), kind);
+      const result = run({ growth, coastContribution });
+      const amount = inMoney(kind);
+      const before = Number.isFinite(retirement) ? retirement - 1 - first : 0; // when retirement starts
+      return {
+        months: result.months(),
+        retirement: result.retirement,
+        goal: result.goal().map(amount),
+        fiAtRetirement: amount(result.fiAtRetirement(), before),
+        coastNumber: result.coastNumber(),
+        plans: Object.fromEntries(PLANS.map((key) => {
+          const { values, fiMonth, atRetirement, runsOut, coastMonth, needs } = result.plan(key);
+          return [key, { values: values.map(amount), coastMonth: coastMonth(), fiMonth, atRetirement: amount(atRetirement, before), runsOut, needs: needs().map(amount) }];
+        })),
+      };
     },
 
     // The Forecast page's plans, each with the dates of the expected
@@ -2460,43 +2696,23 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       if (plansIn.has(kind)) return plansIn.get(kind);
       const remember = (result) => (plansIn.set(kind, result), result);
       if (!Number.isFinite(retirement)) return remember(null);
-      const coastContribution = store.settings.coastPayIn;
-      const main = run({ coastContribution });
-      const fixed = { coast: main.plans.coast.coastMonth, fi: main.plans.fi.fiMonth };
-      // A plan happens when it changes course before retirement: FI or
-      // Coast FI in the last month before it would change nothing.
-      const before = (month) => month !== null && monthIndex(month) + 1 < retirement;
-      const results = { mid: main, low: run({ growth: "low", coastContribution, fixed }), high: run({ growth: "high", coastContribution, fixed }) };
-      // The last month worked for a safe plan (December before the age it
-      // stops at): undefined when it isn't needed (Retire early lasts at
-      // the low growth, or doesn't happen), null when no age before
-      // retirement lasts.
-      const safeStop = () => {
-        if (!before(fixed.fi) || results.low.plans.fi.runsOut === null) return undefined;
-        const from = ageIn(monthFromIndex(monthIndex(fixed.fi) + 1), birthYear) + 1;
-        for (let age = from; (birthYear + age) * 12 < retirement; age++) {
-          const last = monthFromIndex((birthYear + age) * 12 - 1);
-          if (run({ growth: "low", coastContribution, fixed: { coast: null, fi: last } }).plans.fi.runsOut === null) return last;
-        }
-        return null;
-      };
-      const shown = inMoney(main, kind);
-      const { invest, coast, living, describe, stopping } = planParts(kind, shown.months.length);
+      const { main, fixed, results, safe } = turns();
+      const months = main.months();
+      const { invest, coast, living, describe, stopping } = planParts(kind, months.length);
       const ret = retirement - first;
-      if (retired) return remember({ months: shown.months, retirement: monthFromIndex(retirement), plans: [describe("keep", null, start, [living(0, retirement)], results)] });
+      if (retired) return remember({ months, retirement: monthFromIndex(retirement), plans: [describe("keep", null, start, [living(0, retirement)], results)] });
       // Each phase from the month after the one before it ends.
-      const fi = before(fixed.fi) ? stopping("fi", fixed.fi, results) : describe("fi", null, null, [], results);
-      const coastFrom = before(fixed.coast) ? monthIndex(fixed.coast) - first + 1 : null;
+      const fi = happens(fixed.fi) ? stopping("fi", fixed.fi, results) : describe("fi", null, null, [], results);
+      const coastFrom = happens(fixed.coast) ? monthIndex(fixed.coast) - first + 1 : null;
       const coasting = coastFrom === null ? describe("coast", null, null, [], results)
         : describe("coast", coastFrom > 1 ? fixed.coast : null, monthFromIndex(retirement), [
           ...(coastFrom > 1 ? [invest(0, coastFrom)] : []),
           coast(coastFrom > 1 ? coastFrom : 0, ret),
           living(ret, retirement)], results);
       const keep = describe("keep", monthFromIndex(retirement - 1), monthFromIndex(retirement), [invest(0, ret), living(ret, retirement)], results);
-      const safe = safeStop();
-      const safely = safe === undefined ? []
-        : [safe === null ? describe("safe", null, null, [], results, "fi") : stopping("safe", safe, runsWith({ coast: null, fi: safe }))];
-      return remember({ months: shown.months, retirement: monthFromIndex(retirement), plans: [fi, coasting, keep, ...safely] });
+      const safely = safe() === undefined ? []
+        : [safe() === null ? describe("safe", null, null, [], results, "fi") : stopping("safe", safe(), runsWith({ coast: null, fi: safe() }))];
+      return remember({ months, retirement: monthFromIndex(retirement), plans: [fi, coasting, keep, ...safely] });
     },
 
     // The What if page's Stop working at an age: stops working after the
@@ -2515,9 +2731,17 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       const earliest = Math.max(first, nowIndex - 1);
       const month = monthFromIndex(Math.min(last === null ? earliest : Math.max(monthIndex(last), earliest), retirement - 1));
       const set = runsWith({ coast: null, fi: month });
-      const shown = inMoney(set.mid, kind);
-      const { stopping } = planParts(kind, shown.months.length);
-      return { months: shown.months, retirement: monthFromIndex(retirement), plan: stopping("pick", month, set) };
+      const { stopping } = planParts(kind, set.mid.length);
+      return { months: set.mid.months(), retirement: monthFromIndex(retirement), plan: stopping("pick", month, set) };
+    },
+
+    // stopsIn(), without working out the rest of plans().
+    stops() {
+      if (!Number.isFinite(retirement) || retired) return null;
+      const { fixed, safe } = turns();
+      const after = (month) => (month === null ? null : addMonths(month, 1));
+      const work = happens(fixed.fi) ? after(fixed.fi) : null;
+      return { work, low: safe() === undefined ? work : after(safe()) };
     },
 
     // When the Stop working plan stops, at the expected return: { retires:
@@ -2531,7 +2755,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       if (!Number.isFinite(retirement) || retired) return null;
       const result = run();
       const retires = stops(result);
-      return { retires, runsOut: retires === null ? null : result.plans.fi.runsOut };
+      return { retires, runsOut: retires === null ? null : result.fiRunsOut() };
     },
 
     // The pay-in scenarios: when you could stop working when paying in the
@@ -2556,7 +2780,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       const mean = averagePayIn(series);
       const average = Math.max(0, Math.round(mean?.average ?? 0));
       const from = monthIndex(whatIfStart(start, now));
-      if (run({ payIn: average }).plans.fi.fiMonth === monthFromIndex(from - 1)) return null;
+      if (run({ payIn: average }).fiMonth() === monthFromIndex(from - 1)) return null;
       // What the plan pays in every month before retirement, or null when
       // that changes. With no month left, as the average's row.
       const current = plan.at(from);
@@ -2622,11 +2846,7 @@ export function shownUntil({ months, plan }, birthYear, age) {
 // work's) }, each the first month lived off the portfolio, or null when
 // not before retirement. null without a year of birth, or once retired.
 export function stopsIn(outlook) {
-  const plans = outlook.retired ? null : outlook.plans("nominal");
-  if (!plans) return null;
-  const fi = plans.plans.find((p) => p.key === "fi");
-  const safe = plans.plans.find((p) => p.key === "safe");
-  return { work: fi.retires, low: safe ? safe.retires : fi.retires };
+  return outlook.stops();
 }
 
 // A one-off you haven't planned: { month, amount } paid in (or taken out,
@@ -2661,11 +2881,10 @@ export function spendingWhatIf(store, now = currentMonth()) {
   const first = monthIndex(outlook.start);
   // The expenses with buffer in the month of `index`, in today's money, as
   // the plan counts them while working.
-  const totals = new Map();
-  const total = (index) => {
-    if (!totals.has(index)) totals.set(index, budget(store, index).expenses.total);
-    return totals.get(index);
-  };
+  const { birthYear } = store.settings;
+  const retirement = retirementIndex(store.settings);
+  const edges = [...edgesOf(store.expenses, birthYear, retirement), retirement].sort((a, b) => a - b);
+  const total = byStretch(edges, (index) => budget(store, index).expenses.total);
   const row = (percent) => {
     if (percent === 0) return { percent, monthly: 0, retires: plan.retires };
     const share = percent / 100;
@@ -2698,8 +2917,11 @@ export function growthWhatIf(store, now = currentMonth()) {
   const returns = around(expectedReturn, 2);
   const inflations = around(inflation, 1).filter((v) => v >= 0);
   const cells = returns.map((growth) => inflations.map((rate) => {
-    const settings = { ...store.settings, expectedReturn: growth, inflation: rate };
-    const { retires, runsOut } = fiOutlook({ ...store, settings }, now, { previousSettings: store.settings }).stopsWorking();
+    const other = { ...store, settings: { ...store.settings, expectedReturn: growth, inflation: rate } };
+    // The FI numbers, in today's money, are the same at each of them, but
+    // for an Altersvorsorgedepot.
+    if (!store.income.some(isDepot)) retiredCaches.set(other, retiredCaches.get(store));
+    const { retires, runsOut } = fiOutlook(other, now, { previousSettings: store.settings }).stopsWorking();
     return { growth, inflation: rate, retires, runsOut, plan: growth === expectedReturn && rate === inflation };
   }));
   return { returns, inflations, cells };
@@ -2718,14 +2940,16 @@ export function livingAloneWhatIf(store, { savings = 0, low = false, extend = fa
   const retirement = retirementIndex(store.settings);
   const income = extend ? keepSharing(store.income) : store.income;
   const rooms = counted(income).filter((item) => item.category === FLATSHARE);
-  const rentAt = (index, retired) => sum(rooms
+  // What the rooms bring in while the plan retires in the month `retired`.
+  const rentWhen = (retired) => byStretch(edgesOf(rooms, birthYear, retired, { parts: true }), (index) => sum(rooms
     .filter((item) => countsIn(item, index, birthYear, retired))
-    .map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
-  const rent = rentAt(start, retirement);
+    .map((item) => monthlyAmount(incomeAt(item, index, birthYear)))));
+  const rentAt = rentWhen(retirement);
+  const rent = rentAt(start);
   if (!rent) return null;
   const payIn = payInPlan(store, series, latest).at(start);
   const extra = (index) => {
-    const amount = rentAt(index, retirement);
+    const amount = rentAt(index);
     return amount > 0 ? amount - savings : 0;
   };
   const monthly = rent - savings;
@@ -2740,15 +2964,16 @@ export function livingAloneWhatIf(store, { savings = 0, low = false, extend = fa
   result.retirement = reference.retirement;
   const at = monthIndex(stop ?? reference.retirement) - 1;
   result.month = monthFromIndex(at);
-  const value = (outlook) => outlook.forecast({ money: "today" }).plans.keep.values[at - first];
+  const value = (outlook) => outlook.valueIn(at);
 
   // FI and withdrawals use income only for months already retired. In
   // those months an item ending at retirement is always over, and one
   // starting at retirement has always begun. Offset the room income in
   // one schedule, so lower bills (and their buffer) count just once.
   const changes = changesAfter({ settings, expenses: [], income: rooms }, start, { parts: true });
+  const rentAfter = rentWhen(start);
   const offset = (index) => {
-    const amount = rentAt(index, start);
+    const amount = rentAfter(index);
     return amount > 0 ? savings + bufferOn(savings, settings) - amount : 0;
   };
   const scenario = (months) => {
@@ -2966,9 +3191,13 @@ export function flatWhatIf(store, flat, now = currentMonth()) {
   const retirement = retirementIndex(store.settings);
   // What they come to in the month `index` (today's money), as the plan
   // counts them while working.
-  const endedIn = (items) => (index) => sum(items
-    .filter((item) => countsIn(item, index, birthYear, retirement) && index >= boundIndex(stopsFrom(item), false, birthYear, retirement))
-    .map((item) => monthlyAmount(incomeAt(item, index, birthYear))));
+  const stopAt = (item) => boundIndex(stopsFrom(item), false, birthYear, retirement);
+  const endedIn = (items) => {
+    const edges = [...edgesOf(items, birthYear, retirement, { parts: true }), ...items.map(stopAt).filter(Number.isFinite)].sort((a, b) => a - b);
+    return byStretch(edges, (index) => sum(items
+      .filter((item) => countsIn(item, index, birthYear, retirement) && index >= stopAt(item))
+      .map((item) => monthlyAmount(incomeAt(item, index, birthYear)))));
+  };
   const stopped = endedIn(stopping);
   const lost = endedIn(losing);
   // What housing costs more than renting in the month `index`, in the
