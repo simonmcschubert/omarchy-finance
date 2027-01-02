@@ -3080,6 +3080,25 @@ export function flatError(flat, expenses, income) {
   return null;
 }
 
+// Whether a flat can end an expense or income: not one that starts at
+// retirement, which each plan reaches at its own time, nor an
+// Altersvorsorgedepot, which each plan works out again.
+const flatCanEnd = (item) => !(item.from && "at" in item.from) && !isDepot(item);
+
+// The expenses and the income a flat can end, to choose from: { expenses,
+// income }, each those that count now or later, and any ended already that
+// the saved flat ends; the largest first.
+export function flatEndable(store, now = currentMonth()) {
+  const lists = budget(store, monthIndex(now));
+  const endable = (kind, chosen = []) => {
+    const open = [...lists[kind].now, ...lists[kind].later];
+    return [...open, ...store[kind].filter((item) => chosen.includes(item.id) && !open.some((other) => other.id === item.id))]
+      .filter(flatCanEnd)
+      .sort((a, b) => monthlyAmount(b) - monthlyAmount(a) || a.name.localeCompare(b.name));
+  };
+  return { expenses: endable("expenses", store.flat?.stops), income: endable("income", store.flat?.incomeStops) };
+}
+
 // A loan of `loan` cents, month by month from its first month: interest at
 // `interest` % a year for fixedYears, then at interestAfter. With
 // repayment { percent } the payment is the loan × (interest + percent) ÷
@@ -3193,7 +3212,7 @@ export function flatWhatIf(store, flat, now = currentMonth()) {
   // The expenses and the income that stop, each from the month bought or
   // its own later start (a month or an age, which never comes without a
   // year of birth), until its own end.
-  const ends = (items, ids) => items.filter((item) => item.active !== false && ids.includes(item.id) && !(item.from && "at" in item.from));
+  const ends = (items, ids) => items.filter((item) => item.active !== false && ids.includes(item.id) && flatCanEnd(item));
   const stopping = ends(store.expenses, flat.stops);
   const losing = ends(store.income, flat.incomeStops);
   const stopsFrom = (item) => (item.from && boundIndex(item.from, false, birthYear, Infinity) > buy ? item.from : { month: flat.month });

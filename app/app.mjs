@@ -3473,20 +3473,10 @@ function flatCard() {
   const { birthYear, retirementAge, expectedReturn } = store.settings;
   const L = F.FLAT_LIMITS;
   const low = percentUnit.format(F.growthRates(expectedReturn).low);
-  // The expenses or income (`kind`) the flat can end: those that count now
-  // or later (but not from retirement, which each plan reaches at its own
-  // time), the largest first, and any ended already that it ends.
-  const lists = F.budget(store, thisMonth());
-  const endable = (kind, ended) => {
-    const open = [...lists[kind].now, ...lists[kind].later];
-    return [...open, ...store[kind].filter((item) => ended?.includes(item.id) && !open.some((other) => other.id === item.id))]
-      // Not what starts with retirement, nor an Altersvorsorgedepot.
-      .filter((item) => !(item.from && "at" in item.from) && item.category !== F.DEPOT)
-      .sort((a, b) => F.monthlyAmount(b) - F.monthlyAmount(a) || a.name.localeCompare(b.name));
-  };
+  const endable = F.flatEndable(store);
   // A box for each expense or income the flat can end, ticked when it does.
   const ends = (kind, name, legend, ended) => {
-    const items = endable(kind, ended);
+    const items = endable[kind];
     return items.length ? h("fieldset", { class: "flat-stops" },
       h("legend", null, legend),
       items.map((item) => h("label", { class: "check" },

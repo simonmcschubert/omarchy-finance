@@ -4240,3 +4240,19 @@ test("what a what-if costs more comes out of the plan's pay-in, and a month it c
   // Inflation makes 400 more than the 500 paid in after 7,5 years.
   assert.equal(costing(400).shortfall().month, F.addMonths("2026-10", Math.ceil(Math.log(500 / 400) / Math.log(F.inflated(1, 3, 1)))));
 });
+
+test("a flat can end what counts now or later, but not what starts at retirement or an Altersvorsorgedepot", () => {
+  const s = renting();
+  const item = (id, amount, props = {}) => ({ ...s.expenses[0], id, name: id, amount: amount * EUR, ...props });
+  s.expenses = [item("rent", 900), item("later", 1000, { from: { month: "2027-05" } }), item("over", 50, { until: { month: "2026-03" } }),
+    item("ended", 70, { until: { month: "2026-03" } }), item("off", 2000, { active: false }), item("insurance", 280, { from: { at: "retirement" } })];
+  s.income = [{ ...s.income[0], id: "room", amount: 400 * EUR },
+    { ...s.income[0], id: "depot", category: F.DEPOT, from: { age: 66 }, until: null, depot: { account: null, contribution: 0, children: [], costs: 0, tax: 0 } }];
+  const ids = (store) => Object.values(F.flatEndable(store, "2026-11")).map((items) => items.map((i) => i.id));
+  assert.deepEqual(ids(s), [["later", "rent"], ["room"]], "the largest first");
+  // What the saved flat ends stays to choose, but for what starts at retirement since.
+  const saved = { ...s, flat: { ...FLAT, stops: ["ended", "insurance"], incomeStops: [] } };
+  assert.deepEqual(ids(saved), [["later", "rent", "ended"], ["room"]]);
+  const all = F.flatWhatIf(s, { ...FLAT, stops: ["rent", "insurance"] }, "2026-11");
+  assert.deepEqual(all.store.expenses.filter((e) => e.id.startsWith("flat-stops-")).map((e) => e.id), ["flat-stops-rent"]);
+});
