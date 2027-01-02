@@ -99,11 +99,15 @@ function payInPlanText(payIn) {
   return parts.length ? parts.join(" ") : null;
 }
 
-function monthLabel(month, yearOnly = false) {
-  const date = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1);
-  const options = yearOnly ? { year: "numeric" } : { month: "short", year: "numeric" };
-  return new Intl.DateTimeFormat(locale, options).format(date);
-}
+// Made once: making a date format takes much longer than using it. In UTC
+// throughout, so a change of the system's time zone can't move a month.
+const monthFormats = {
+  short: new Intl.DateTimeFormat(locale, { month: "short", year: "numeric", timeZone: "UTC" }),
+  long: new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }),
+  year: new Intl.DateTimeFormat(locale, { year: "numeric", timeZone: "UTC" }),
+};
+const formatMonth = (format, month) => format.format(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1));
+const monthLabel = (month, yearOnly = false) => formatMonth(yearOnly ? monthFormats.year : monthFormats.short, month);
 
 // "2027-06-15" as a date field takes it: "15/06/2027".
 const dateText = (date) => `${date.slice(8)}/${F.monthToText(date.slice(0, 7))}`;
@@ -272,7 +276,7 @@ function field(text, control, ...help) {
 const CALENDAR = ["M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z", "M4 10h16", "M8 3v4", "M16 3v4"];
 let monthNames = null;
 const monthName = (i) => (monthNames ??= Array.from({ length: 12 }, (_, k) => new Intl.DateTimeFormat(locale, { month: "short" }).format(new Date(2026, k, 1))))[i];
-const monthLong = (month) => new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1));
+const monthLong = (month) => formatMonth(monthFormats.long, month);
 const MONTH_HINT = "the month's number and the year, such as 1 2027";
 const MONTH_ERROR = `Enter ${MONTH_HINT}.`;
 // Whether a mouse button or a finger is down, for a month field left by a

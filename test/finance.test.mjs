@@ -4143,3 +4143,65 @@ test("every forecast and spend more or less use the replacement and trip amounts
   assert.deepEqual(a.milestones().coast, b.milestones().coast);
   assert.deepEqual(F.spendingWhatIf(planned, now), F.spendingWhatIf(equivalent, now));
 });
+
+// A plan with much that starts, ends and changes, around retirement and after.
+function busyStore() {
+  const s = store({
+    accounts: [{ id: "a", name: "ETF", kind: "invested" }, { id: "p", name: "Depot", kind: "pension" }],
+    records: Array.from({ length: 24 }, (_, i) => ({ month: F.addMonths("2024-11", i), account: "a", value: (150000 + i * 2500) * EUR, payIn: 1500 * EUR, oneOff: 0 })),
+    payInSchedules: [{ from: "2025-01", days: [1, 31] }],
+    events: [{ id: "car", name: "Car", month: "2031-05", amount: -20000 * EUR, day: 12 }],
+  });
+  Object.assign(s.settings, { birthYear: 1985, retirementAge: 67, lifeExpectancy: 95, expectedReturn: 6, inflation: 2, bufferPercent: 10 });
+  const expense = (id, amount, from = null, until = null, essential = true) => ({ id, name: id, category: "", amount: amount * EUR, everyMonths: 1, from, until, active: true, essential });
+  s.expenses = [expense("rent", 900), expense("food", 600), expense("club", 250, null, { at: "retirement" }, false), expense("care", 400, { age: 80 }),
+    expense("travel", 300, { at: "retirement" }, { age: 75 }, false), expense("loan", 350, null, { month: "2049-07" })];
+  const income = (id, category, amount, from, until = null, rest = {}) => ({ id, name: id, category, amount: amount * EUR, everyMonths: 1, from, until, pension: null, depot: null, changes: [], active: true, ...rest });
+  s.income = [income("job", "", 3500, null, { at: "retirement" }), income("room", F.FLATSHARE, 400, null, { date: "2050-03-14" }, { changes: [{ from: { month: "2046-02" }, amount: 450 * EUR }] }),
+    income("depot", F.DEPOT, 0, { age: 67 }, null, { depot: { account: "p", contribution: 150 * EUR, children: [2040], costs: 0.5, tax: 15 } }), income("pension", F.STATE_PENSION, 1100, { age: 67 })];
+  s.purchases = [{ id: "laptop", name: "Laptop", category: F.OTHER_PURCHASES, amount: 1500 * EUR, quantity: 1, everyMonths: 60, retirementMonths: 120, essential: false }];
+  assert.equal(F.parseStore(s).ok, true, F.parseStore(s).error);
+  return s;
+}
+
+test("what the portfolio pays once retired is the budget's need, in every month and for every retirement", () => {
+  const s = busyStore();
+  const now = F.monthIndex("2026-11");
+  for (const retirement of [now, now + 100, now + 233, F.retirementIndex(s.settings), now + 400]) {
+    // Backwards too: the months asked for before must not matter.
+    const months = Array.from({ length: 420 }, (_, i) => retirement + i);
+    for (const index of [...months, ...months.reverse()]) {
+      const b = F.budget(s, index, retirement);
+      assert.equal(F.needIn(s, index, retirement), b.need, `${F.monthFromIndex(index)}, retired in ${F.monthFromIndex(retirement)}`);
+      assert.equal(F.needIn(s, index, retirement, { essential: true }), b.essentialNeed);
+    }
+  }
+});
+
+test("the dates worked out on their own are those of the whole forecast and plans", () => {
+  for (const growth of [3, 4.5, 6, 9]) {
+    const s = busyStore();
+    s.settings.expectedReturn = growth;
+    const whole = F.fiOutlook(s, "2026-11");
+    const { fi } = whole.forecast({ coastContribution: 0 }).plans;
+    const plans = Object.fromEntries(whole.plans().plans.map((plan) => [plan.key, plan]));
+    const after = (month) => (month === null ? null : F.addMonths(month, 1));
+    // Each from an outlook of its own: nothing worked out before.
+    assert.deepEqual(F.fiOutlook(s, "2026-11").stopsWorking(), { retires: after(fi.fiMonth), runsOut: fi.runsOut });
+    assert.deepEqual(F.stopsIn(F.fiOutlook(s, "2026-11")), { work: plans.fi.retires, low: (plans.safe ?? plans.fi).retires });
+    assert.equal(F.fiOutlook(s, "2026-11").milestones().fi.month, fi.fiMonth);
+  }
+});
+
+test("asking for the FI number of never retiring leaves that of other months alone", () => {
+  const s = store();
+  s.expenses = [{ id: "rent", name: "Rent", category: "", amount: 1000 * EUR, everyMonths: 1, from: null, until: null, active: true, essential: true }];
+  const expected = F.fiNumberIn(structuredClone(s), F.monthIndex("2027-01"));
+  assert.ok(expected > 0);
+  assert.equal(F.fiNumberIn(s, F.retirementIndex({ ...s.settings, birthYear: null })), 0);
+  assert.equal(F.fiNumberIn(s, F.monthIndex("2027-01")), expected);
+});
+
+test("pay-in dates of a schedule whose year was typed with two digits keep their weekday", () => {
+  assert.deepEqual(F.payInDates([{ from: "0026-06", days: [5] }], "0026-06"), ["0026-06-05"]);
+});

@@ -211,7 +211,8 @@ dashboard, in the order the portfolio reaches them. Coast FI here never counts t
 month on. Every FI date the app shows comes from it: the milestones, the
 Path to FI chart and the Forecast's plans. It invests the pay-in plan
 (0 when it is a withdrawal), adds the planned one-offs, and runs
-`forecast()`.
+`projection()`: `forecast()`, with each part worked out only when a page
+asks for it.
 
 ## Projections
 
