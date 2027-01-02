@@ -2331,6 +2331,14 @@ function keepSharing(income) {
   return income.map((item) => item.category === FLATSHARE && item.until?.at === "retirement" ? { ...item, until: null } : item);
 }
 
+// The first month still open to a change in what is paid in: this month, or
+// the month after `latest`, the latest month with values, when that is
+// later. What was paid in before it is settled, also in months without
+// values.
+function openFrom(latest, now) {
+  return latest && latest >= now ? addMonths(latest, 1) : now;
+}
+
 // ---------------------------------------------------------------- FI outlook
 // Every FI date the app shows, from one projection: the dashboard's
 // milestones, the Path to FI chart and the Forecast page's plans. Each is
@@ -2348,6 +2356,7 @@ function keepSharing(income) {
 //
 // Returns {
 //   start (month), value, known (whether there is a portfolio value),
+//   from: the first month a plan can still change (openFrom),
 //   payIn: { amount, months, change: payInPlan's now (null without
 //     pay-ins), invested: what is paid in the month after `start`,
 //     withdrawal: that amount is below 0, changes: the planned changes
@@ -2371,11 +2380,13 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
   const last = series.at(-1) ?? null;
   const start = last ? last.month : now;
   const first = monthIndex(start);
+  const from = openFrom(start, now);
+  const open = monthIndex(from);
   const plan = payInPlan(store, series, start);
   const payIn = plan.now;
   const rises = store.settings.payInsRiseWithInflation;
-  const prior = previousSettings && nowIndex > first + 1
-    ? { from: nowIndex, factor: 1 + monthlyRate(previousSettings.expectedReturn) } : null;
+  const prior = previousSettings && open > first + 1
+    ? { from: open, factor: 1 + monthlyRate(previousSettings.expectedReturn) } : null;
   const prices = byIndex(first, (index) => {
     if (!prior) return inflated(1, inflation, index - first);
     const end = Math.min(index, prior.from - 1);
@@ -2412,8 +2423,8 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
     if (!runs.has(key)) {
       runs.set(key, projection({
         start, value, birthYear, retirementAge, lifeExpectancy, inflation, coastContribution, fixed,
-        schedules: store.payInSchedules, earliest: nowIndex - 1, prior, prices,
-        contribution: (index) => flat === null || index < nowIndex || index <= first ? paidIn(index) : flat * (rises ? prices(index) : 1),
+        schedules: store.payInSchedules, earliest: open - 1, prior, prices,
+        contribution: (index) => flat === null || index < open ? paidIn(index) : flat * (rises ? prices(index) : 1),
         growth: rates[growth],
         need: need(growth),
         goal: goal({ essential, minimum, sharing }),
@@ -2534,6 +2545,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
 
   return {
     start,
+    from,
     value,
     known,
     payIn: {
@@ -2717,7 +2729,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
 
     // The What if page's Stop working at an age: stops working after the
     // month `last`, whatever the portfolio has then, and lives off it from
-    // the month after. Never before the month before `now`, as the months
+    // the month after. Never before the month before `from`, as the months
     // since `start` are worked already (null: then, now), and from the
     // month before retirement on, that is working until retirement. As
     // plans() describes its plans, in "nominal" money or "today"'s: {
@@ -2728,8 +2740,7 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
     // `start` or by `now`.
     stopAfter(last, kind = "nominal") {
       if (!Number.isFinite(retirement) || retired || nowIndex >= retirement) return null;
-      const earliest = Math.max(first, nowIndex - 1);
-      const month = monthFromIndex(Math.min(last === null ? earliest : Math.max(monthIndex(last), earliest), retirement - 1));
+      const month = monthFromIndex(Math.min(last === null ? open - 1 : Math.max(monthIndex(last), open - 1), retirement - 1));
       const set = runsWith({ coast: null, fi: month });
       const { stopping } = planParts(kind, set.mid.length);
       return { months: set.mid.months(), retirement: monthFromIndex(retirement), plan: stopping("pick", month, set) };
@@ -2779,13 +2790,12 @@ export function fiOutlook(store, now = currentMonth(), { payIn: adjust = null, p
       if (!Number.isFinite(retirement) || retired) return null;
       const mean = averagePayIn(series);
       const average = Math.max(0, Math.round(mean?.average ?? 0));
-      const from = monthIndex(whatIfStart(start, now));
-      if (run({ payIn: average }).fiMonth() === monthFromIndex(from - 1)) return null;
+      if (run({ payIn: average }).fiMonth() === monthFromIndex(open - 1)) return null;
       // What the plan pays in every month before retirement, or null when
       // that changes. With no month left, as the average's row.
-      const current = plan.at(from);
-      const same = from >= retirement ? average
-        : plan.changes.every((step) => step.index <= from || step.index >= retirement || plan.at(step.index) === current) ? current : null;
+      const current = plan.at(open);
+      const same = open >= retirement ? average
+        : plan.changes.every((step) => step.index <= open || step.index >= retirement || plan.at(step.index) === current) ? current : null;
       const amounts = [...new Set([...PAY_IN_STEPS, average, ...(same === null ? [] : [same])])]
         .sort((a, b) => b - a)
         .map((amount) => ({ amount, average: amount === average, plan: amount === same }));
@@ -2807,12 +2817,6 @@ export const PAY_IN_STEPS = Array.from({ length: 13 }, (_, i) => i * 250 * 100);
 // The What if page: each what-if changes one thing, works out the plan with
 // it, and compares that with the plan as it is. None of them changes the
 // plan. Buying a flat (below) is one too.
-
-// The first pay-in a what-if can change. The forecast starts with the
-// closing balance of its first month, and keeps the plan for past gaps.
-export function whatIfStart(forecastStart, now) {
-  return forecastStart < now ? now : addMonths(forecastStart, 1);
-}
 
 // The Forecast and What if draw their plans only up to the end of the
 // year of this age (or of the life expectancy when that comes first),
@@ -2936,7 +2940,7 @@ export function livingAloneWhatIf(store, { savings = 0, low = false, extend = fa
   const series = portfolioSeries(store);
   const latest = series.at(-1)?.month ?? now;
   const first = monthIndex(latest);
-  const start = monthIndex(whatIfStart(latest, now));
+  const start = monthIndex(fiOutlook(store, now).from);
   const retirement = retirementIndex(store.settings);
   const income = extend ? keepSharing(store.income) : store.income;
   const rooms = counted(income).filter((item) => item.category === FLATSHARE);
@@ -3537,12 +3541,11 @@ export function saveSettings(store, settings) {
   return next;
 }
 
-// A change takes effect in the first unrecorded month, this month at
-// the earliest. Later edits must leave the dates of past pay-ins alone.
+// Takes effect in the first month still open. Later edits must leave the
+// dates of past pay-ins alone.
 export function savePayInSchedule(store, days, now = currentMonth()) {
   if (!validPayInDays(days)) return { ok: false, error: "Choose one or two days from 1 to 31, earlier day first" };
-  const latest = portfolioSeries(store).at(-1)?.month;
-  const from = latest && latest >= now ? addMonths(latest, 1) : now;
+  const from = openFrom(portfolioSeries(store).at(-1)?.month, now);
   const payInSchedules = store.payInSchedules.filter((s) => s.from < from);
   payInSchedules.push({ from, days });
   return { ok: true, store: { ...store, payInSchedules }, from };

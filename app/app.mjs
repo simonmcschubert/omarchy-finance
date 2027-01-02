@@ -3257,8 +3257,6 @@ function stopsText(store, withIt, plan) {
 function oneOffCard(store) {
   const o = outlook(store);
   if (o.retired) return null;
-  // This month or later, and after the latest month with values.
-  const earliest = [F.currentMonth(), F.addMonths(o.start, 1)].sort().at(-1);
   const result = h("div", { class: "helper-result", "aria-live": "polite" });
   const read = (form) => {
     const data = new FormData(form);
@@ -3266,7 +3264,7 @@ function oneOffCard(store) {
     const month = F.parseMonth(text("month"));
     const amount = F.parseMoney(text("amount"));
     if (!month) return { error: `Month: enter ${MONTH_HINT}.` };
-    if (month < earliest) return { error: `Month: ${monthLabel(earliest)} or later.` };
+    if (month < o.from) return { error: `Month: ${monthLabel(o.from)} or later.` };
     if (!amount.ok) return { error: `Amount: ${amount.error}.` };
     if (amount.cents === 0) return { error: "Amount: enter an amount other than 0." };
     return { oneOff: { month, amount: amount.cents } };
@@ -3336,7 +3334,7 @@ function growthCard(store) {
 // the hypothetical savings and comparison choices belong to this card.
 function livingAloneCard(store) {
   const now = F.currentMonth();
-  const from = F.whatIfStart(outlook(store).start, now);
+  const { from } = outlook(store);
   const budget = F.budget(store, F.monthIndex(from));
   const rooms = budget.income.now.filter((item) => item.category === F.FLATSHARE);
   const rent = rooms.reduce((total, item) => total + F.monthlyAmount(item), 0);

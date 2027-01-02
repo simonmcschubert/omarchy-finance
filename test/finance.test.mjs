@@ -4205,3 +4205,14 @@ test("asking for the FI number of never retiring leaves that of other months alo
 test("pay-in dates of a schedule whose year was typed with two digits keep their weekday", () => {
   assert.deepEqual(F.payInDates([{ from: "0026-06", days: [5] }], "0026-06"), ["0026-06-05"]);
 });
+
+test("the first month still open is this month, or the month after the latest one with values", () => {
+  const entered = (...months) => store({ accounts: [{ id: "a", name: "Broker" }], records: months.map((month) => ({ account: "a", month, value: 1000 * EUR, payIn: 0, oneOff: 0 })) });
+  const from = (s) => F.fiOutlook(s, "2026-11").from;
+  assert.equal(from(entered("2026-07")), "2026-11", "months without values are settled");
+  assert.equal(from(entered("2026-10")), "2026-11");
+  assert.equal(from(entered("2026-10", "2026-11")), "2026-12", "this month is entered already");
+  assert.equal(from(entered()), "2026-12", "without values the forecast starts from this month");
+  assert.equal(F.savePayInSchedule(entered("2026-11"), [2], "2026-11").from, "2026-12");
+  assert.equal(F.savePayInSchedule(entered(), [2], "2026-11").from, "2026-11");
+});
