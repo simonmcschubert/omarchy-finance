@@ -61,3 +61,11 @@ test("fields that were switched out keep what was typed before", () => {
   putBack(back, pension);
   assert.deepEqual(back.elements.map((el) => el.value), ["900", "new"]);
 });
+
+test("a text field checks what is put back, as a month field does when it is typed", () => {
+  const drawn = form(["month", "01/2027"], ["price", "5"]);
+  const checked = [];
+  for (const el of drawn.elements) el.addEventListener("input", () => checked.push(el.value));
+  putBack(drawn, typedIn(form(["month", "13/2026"], ["price", "5"])));
+  assert.deepEqual(checked, ["13/2026"]);
+});

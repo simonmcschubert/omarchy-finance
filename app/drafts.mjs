@@ -14,10 +14,11 @@ export function typedIn(form, before = []) {
 const isField = (a, b) => a.name === b.name && (a.checked === undefined) === (b.checked === undefined) && (a.checked === undefined || a.value === b.value);
 
 // Puts typedIn()'s fields back into `form`, leaving out those it doesn't
-// have. The form then hears of it as if it had been typed: a choice or a
-// checkbox that differs from how it was drawn gets its change event, before
-// the fields after it are put back (so a field that the choice fills in
-// keeps what was typed), and at the end the form gets an input event, always.
+// have. The form then hears of it as if it had been typed: a field that
+// differs from how it was drawn gets its event, change for a choice or a
+// checkbox and input for the rest, before the fields after it are put back
+// (so a field that a choice fills in keeps what was typed), and at the end
+// the form gets an input event, always.
 // So what a form shows for its fields needs nothing but its own handlers.
 export function putBack(form, typed) {
   const fields = [...form.elements].map((el) => ({ el, name: el.name, value: el.value, checked: el.type === "checkbox" ? el.checked : undefined }));
@@ -27,7 +28,7 @@ export function putBack(form, typed) {
     const key = field.checked === undefined ? "value" : "checked";
     if (el[key] === field[key]) continue;
     el[key] = field[key];
-    if (el.tagName === "SELECT" || key === "checked") el.dispatchEvent(new Event("change"));
+    el.dispatchEvent(new Event(el.tagName === "SELECT" || key === "checked" ? "change" : "input"));
   }
   form.dispatchEvent(new Event("input"));
 }
